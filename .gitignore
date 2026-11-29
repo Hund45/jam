@@ -1,0 +1,6 @@
+node_modules/
+# raw CLI captures and logs: contain local session ids, memory excerpts and paths
+spike/*.ndjson
+research/.codex-log.txt
+# scratch folder the AIs play in during tests
+trials/

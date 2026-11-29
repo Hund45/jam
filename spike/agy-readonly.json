@@ -1,0 +1,1 @@
+{"permissions":{"allow":["read_file","list_dir","command(Get-Content)","command(Get-ChildItem)","command(rg)","command(type)","command(dir)","command(cat)","command(ls)","command(Select-String)"]}}

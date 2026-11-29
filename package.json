@@ -1,0 +1,8 @@
+{
+  "name": "jam-local",
+  "version": "0.1.0",
+  "private": true,
+  "description": "One terminal, one conversation, several AI CLIs (read-only v1)",
+  "bin": { "jam": "bin/jam.cjs" },
+  "license": "UNLICENSED"
+}

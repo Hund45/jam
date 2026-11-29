@@ -1,0 +1,496 @@
+#!/usr/bin/env node
+// jam — one terminal, one conversation, several AI CLIs, each with its full native powers (plus a guard against wiping drives).
+// Council decision: memory/council/sessions/2026-11-29-jam-v1-plan/decision.md
+const fs = require('fs');
+const path = require('path');
+const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel } = require('../lib/adapters.cjs');
+const { Session, prefs } = require('../lib/store.cjs');
+const ui = require('../lib/ui.cjs');
+const { rgb, dim, bold, md, Status } = ui;
+
+const args = process.argv.slice(2);
+if (args.includes('--plain')) ui.setPlain(true);
+if (args.includes('--debug-input')) process.env.JAM_DEBUG_INPUT = '1';
+if (args.includes('-h') || args.includes('--help')) { console.log(HELP()); process.exit(0); }
+const cwdArg = valueOf('--cwd');
+const CWD = path.resolve(cwdArg || process.cwd());
+const withArg = [...(valueOf('--with') || '').split(','), ...args.filter(a => a.startsWith('+')).map(a => a.slice(1))].filter(Boolean);
+const resumeFlag = args.findIndex(a => a === '--resume' || a === '-r');
+const RESUME = args[0] === 'r' || args[0] === 'resume' || resumeFlag >= 0;
+const RESUME_ID = (() => {
+  const i = resumeFlag >= 0 ? resumeFlag + 1 : (args[0] === 'r' || args[0] === 'resume') ? 1 : -1;
+  const v = i > 0 ? args[i] : null;
+  return v && !v.startsWith('-') && !v.startsWith('+') ? v : null;
+})();
+function valueOf(flag) { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : null; }
+
+const status = new Status();
+const history = [];
+let S; // Session
+const meta = ai => AIS[ai];
+const tag = ai => rgb(meta(ai).color, meta(ai).label);
+
+// Colours are the user's choice: /color codex #e8e8e8 (saved in ~/.jam/prefs.json).
+const DEFAULT_COLORS = Object.fromEntries(Object.entries(AIS).map(([k, v]) => [k, v.color]));
+function parseColor(s) {
+  let m = /^#?([0-9a-f]{6})$/i.exec(s || '');
+  if (m) return [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16));
+  m = /^(\d{1,3})[ ,]+(\d{1,3})[ ,]+(\d{1,3})$/.exec(s || '');
+  return m ? m.slice(1).map(n => Math.min(255, +n)) : null;
+}
+for (const [k, c] of Object.entries(prefs.get().colors || {})) if (AIS[k] && Array.isArray(c)) AIS[k].color = c;
+
+// Which model answers: last one an AI reported in this jam, else its CLI config.
+function modelOf(ai) { return prettyModel((S && S.meta.models && S.meta.models[ai]) || configModel(ai)); }
+function noteModel(ai, r) { if (r && r.model) { (S.meta.models ||= {})[ai] = r.model; S.saveMeta(); } }
+
+// Tokens: what actually counts = new input (input minus cache reads; cache writes included) + output.
+// Cached input is the same context re-read on every tool call: cheap, so it is only shown in /tokens.
+const lastUsage = {};
+const real = t => Math.max(0, t.in - t.cached) + t.out;
+const fmtK = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+function addTokens(ai, u) {
+  if (!u) return;
+  const t = ((S.meta.tokens ||= {})[ai] ||= { in: 0, cached: 0, out: 0, turns: 0 });
+  t.in += u.in; t.cached += u.cached; t.out += u.out; t.turns += 1;
+  lastUsage[ai] = u;
+  S.saveMeta();
+}
+function tokenTotals() {
+  const ts = S.meta.tokens || {};
+  const ais = Object.keys(ts).filter(a => AIS[a]);
+  if (!ais.length) return '';
+  return ais.map(a => `${rgb(meta(a).color, a)} ${dim(fmtK(real(ts[a])))}`).join(dim(' · '));
+}
+
+// Live label above the input bar: who will get this message.
+function labelFor(buf) {
+  const t = buf.trimStart();
+  const ms = S.meta.members;
+  const named = ais => ais.map(a => `${a} · ${modelOf(a)}`).join('   ');
+  const right = tokenTotals();
+  if (/^\/deep\b/.test(t)) return { text: `/deep → blind round: ${ms.join(', ')}`, colors: ms.map(a => meta(a).color), plain: '/deep', right };
+  if (/^\/debate\b/.test(t)) return { text: `/debate → open debate`, colors: ms.map(a => meta(a).color), plain: '/debate', right };
+  if (t.startsWith('/')) return { text: 'command · /help', colors: [ui.GREY], plain: 'command', right };
+  const ts = [];
+  for (const w of t.split(/\s+/)) {
+    if (!w.startsWith('@')) break;
+    const n = w.slice(1).toLowerCase();
+    if (n === 'all') ts.push(...ms); else if (AIS[n]) ts.push(n);
+  }
+  const to = ts.length ? [...new Set(ts)] : [S.meta.lead];
+  return { text: '→ ' + named(to), colors: to.map(a => meta(a).color), plain: '→ ' + to.join(', '), right };
+}
+
+// ---------------------------------------------------------------------------------------------
+function HELP() {
+  return `jam — one shared terminal conversation with several AIs (full access, like the native CLIs)
+
+  jam                     pick who's in, then talk
+  jam --resume [id]       continue the last jam (or one by id prefix) · also: jam r
+  jam sessions            list recent jams
+  jam +claude +codex      skip the picker
+  jam --cwd <dir>         folder the AIs look at (default: current folder)
+  jam --plain             no colours or animation
+  jam --debug-input       log raw keystrokes to ~/.jam/input-debug.log (for prompt bugs)
+
+In the conversation:
+  <message>               goes to the lead AI (quick, cheapest)
+  @codex <message>        goes to codex · @all goes to everyone in parallel
+  /deep <question>        blind round: everyone answers alone, reveal, then one discussion round
+  /debate <topic>         two AIs argue it out, picking their own positions; m = speak up, esc = pause
+                          /debate continue [what you want to say] · /debate recap
+  /in gemini  /out claude  /only codex  /lead codex  /who
+  /decide <text>          record a decision (goes into brief.md, every AI sees it)
+  /propose                lead AI suggests decisions; you pick which to accept
+  /brief                  show the brief · /tokens token use per AI · /help · /quit
+  /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
+  esc                     stop the AIs that are working`;
+}
+
+function framing(ai, mode) {
+  const others = S.meta.members.filter(m => m !== ai).map(m => meta(m).name).join(', ') || 'nobody else yet';
+  return `[jam] You are ${meta(ai).name} in a jam: one shared terminal conversation between the user and several AIs (also in: ${others}).
+You have your full normal tools, MCP servers and instructions, exactly as in your own CLI, and nothing asks for approval. Working folder: ${S.meta.cwd}. Do whatever the task needs; just never wipe drives, system folders or the whole user folder.
+Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conversation routine quick and silent: the user wants a fast, fluid conversation.
+Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.${mode !== 'quick' ? '\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+}
+
+function fmt(e) {
+  if (e.kind === 'user') return `user${e.mode === 'deep' ? ' (deep question, to everyone)' : e.to?.length ? ' → ' + e.to.join(', ') : ''}: ${e.text}`;
+  if (e.kind === 'reply') return `${e.ai}${e.mode === 'blind' ? ' (blind answer)' : e.mode === 'discuss' ? ' (discussion)' : e.mode === 'debate' ? (e.side ? ` (debate, arguing ${e.side})` : ' (debate)') : e.mode === 'recap' ? ' (debate recap)' : ''}: ${e.text}`;
+  if (e.kind === 'debate') return `[jam] debate ${e.action === 'start' ? (e.speakers ? `started between ${e.speakers.join(' and ')}: "${e.topic}"` : `started: "${e.topic}" - ${e.for} argues FOR, ${e.against} argues AGAINST`) : e.action === 'moderator' ? `- the user stepped in: ${e.text}` : 'paused'}`;
+  if (e.kind === 'member') return `[jam] ${e.ai} ${e.action === 'in' ? 'joined' : 'left'} the jam`;
+  if (e.kind === 'decision') return `[jam] decision accepted by the user: ${e.text}`;
+  return null;
+}
+const convo = evs => evs.map(fmt).filter(Boolean).join('\n\n');
+
+function packetFor(ai, mode) {
+  const p = S.provider(ai);
+  const rel = S.events.filter(e => e.seq > p.lastSeq && !(e.kind === 'reply' && e.ai === ai) && fmt(e));
+  if (!p.sessionId) {
+    const recent = S.events.filter(e => fmt(e)).slice(-40);
+    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
+  }
+  return `${framing(ai, mode)}\n--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
+}
+
+function printAnswer(ai, text, label) {
+  status.log('');
+  const u = lastUsage[ai];
+  const tok = u ? ` · ${fmtK(real(u))} tokens (${fmtK(Math.max(0, u.in - u.cached))} new in · ${fmtK(u.out)} out)` : '';
+  status.log(` ${rgb(meta(ai).color, '●')} ${bold(tag(ai))}  ${dim(modelOf(ai) + (label ? ' · ' + label : '') + tok)}`);
+  status.log('');
+  status.log(ui.render(text.trim()));
+}
+
+// Run several turns in parallel with live activity, the equalizer and esc-to-stop.
+async function runMany(jobs, { hold = false, onKey = null, hint = '' } = {}) {
+  const handles = [];
+  let stopped = false;
+  status.hint = hint;
+  const off = ui.onCancelKey(() => { if (!stopped) { stopped = true; handles.forEach(h => h.cancel()); status.note = 'stopping…'; } }, onKey);
+  const results = await Promise.all(jobs.map(async j => {
+    status.start(j.ai, meta(j.ai));
+    const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, onEvent: ev => status.log(`  ${rgb(meta(j.ai).color, '│')} ${dim(j.ai.padEnd(7) + ev.text)}`) });
+    handles.push(h);
+    const r = await h.promise;
+    noteModel(j.ai, r);
+    addTokens(j.ai, r.usage);
+    status.set(j.ai, r.ok ? (hold ? 'held' : 'done') : r.cancelled ? 'stopped' : 'failed');
+    if (!hold && r.ok && j.onDone) j.onDone(r);
+    if (!r.ok && !r.cancelled) {
+      status.log(`  ${rgb([200, 120, 90], '✗')} ${tag(j.ai)} ${dim(r.error)}`);
+      if (r.limited) { usageMark(j.ai, r.error); status.log(dim(`    marked ${j.ai} as out of usage; /out ${j.ai} or wait for the reset`)); }
+    }
+    return { ...j, r };
+  }));
+  off();
+  status.stop();
+  if (stopped) console.log(dim('  stopped.'));
+  return results;
+}
+
+async function usable(ais) {
+  const checks = await Promise.all(ais.map(async ai => [ai, await usageCheck(ai)]));
+  for (const [ai, u] of checks) if (!u.go) console.log(`  ${tag(ai)} ${dim('skipped, no usage: ' + u.line)}`);
+  return checks.filter(([, u]) => u.go).map(([ai]) => ai);
+}
+
+// ---- quick: lead, @name or @all --------------------------------------------------------------
+async function quick(targets, text) {
+  targets = await usable(targets);
+  if (!targets.length) return;
+  const ev = S.add({ kind: 'user', text, to: targets, mode: 'quick' });
+  await runMany(targets.map(ai => ({
+    ai, prompt: packetFor(ai, targets.length > 1 ? 'parallel' : 'quick'), sessionId: S.provider(ai).sessionId,
+    onDone: r => {
+      Object.assign(S.provider(ai), { sessionId: r.sessionId, lastSeq: ev.seq });
+      S.saveMeta();
+      S.add({ kind: 'reply', ai, text: r.text, mode: 'quick', replyTo: ev.seq });
+      printAnswer(ai, r.text);
+    },
+  })));
+}
+
+// ---- deep: blind round on a frozen packet with fresh sessions, reveal, one discussion round ---
+async function deep(text) {
+  const members = await usable(S.meta.members);
+  if (members.length < 2) { console.log(dim('  /deep needs at least two AIs with usage; use a plain message instead.')); return; }
+  const ev = S.add({ kind: 'user', text, to: members, mode: 'deep' });
+  const recent = S.events.filter(e => fmt(e)).slice(-40);
+  const shared = `--- brief ---\n${S.brief()}\n--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nGive YOUR OWN answer to the deep question above.`;
+  const packetId = `p${ev.seq}`;
+  fs.mkdirSync(path.join(S.dir, 'packets'), { recursive: true });
+  fs.writeFileSync(path.join(S.dir, 'packets', packetId + '.md'), shared);
+  console.log(dim(`  blind round · same frozen packet ${packetId} for ${members.join(', ')} · answers stay hidden until everyone is done`));
+  const blind = await runMany(members.map(ai => ({ ai, prompt: framing(ai, 'blind') + '\n' + shared, sessionId: null })), { hold: true });
+  const ok = blind.filter(b => b.r.ok);
+  if (!ok.length) return;
+  console.log('\n' + dim('  ── reveal ──'));
+  for (const b of ok) { S.add({ kind: 'reply', ai: b.ai, text: b.r.text, mode: 'blind', round: packetId }); printAnswer(b.ai, b.r.text, 'blind'); }
+  if (ok.length < 2) return;
+  console.log('\n' + dim('  ── discussion ──'));
+  await runMany(ok.map(b => {
+    const others = ok.filter(o => o.ai !== b.ai).map(o => `[${o.ai}]: ${o.r.text}`).join('\n\n');
+    return {
+      ai: b.ai, sessionId: b.r.sessionId,
+      prompt: `[jam] REVEAL. The other blind answers were:\n\n${others}\n\nRespond in at most about 150 words: where you agree, where you disagree and why, and what you would now change in your own answer. Do not repeat your answer. Do not edit files in this round.`,
+      onDone: r => { S.add({ kind: 'reply', ai: b.ai, text: r.text, mode: 'discuss', round: packetId }); printAnswer(b.ai, r.text, 'discussion'); },
+    };
+  }));
+}
+
+// ---- debate: an open conversation between AIs --------------------------------------------------
+// No sides, no styles, no judge: each AI takes the position it actually finds convincing, may change it,
+// decides itself when to push and when to give ground, and says when the topic has run its course.
+// Safety cap of 10 turns per run (usage); /debate continue goes on; esc pauses; m = speak up after this turn.
+const DEBATE_CAP = 10;
+const DONE_RX = /\[done\]\s*$/i;
+
+function debateIntro(ai, d) {
+  const oppAi = d.speakers.find(s => s.key !== d.next).ai;
+  const vs = oppAi === ai ? 'another instance of yourself' : meta(oppAi).name;
+  return `[jam] An open debate between you and ${vs}, watched live by the user in a terminal.
+Topic: "${d.topic}"
+Take whatever position you actually find most convincing: for, against, or something sharper in between. You may change it as the conversation goes. Talk to ${vs} directly, the way people argue in a real conversation: push where you see weakness, give ground where they are right, ask questions, follow a thread when it gets interesting. If you both agree, find where you really differ.
+Speak naturally, as you would out loud. No headings or bullet lists.
+If you feel the conversation has genuinely run its course, end your turn with [done].
+No tools needed and do not edit files: this is a conversation. Skip any start-of-conversation routine.\n\n`;
+}
+
+async function debate(arg) {
+  const t = arg.trim();
+  if (t === 'recap') return recap();
+  if (t === 'continue' || t.startsWith('continue ')) {
+    const d = S.meta.debate;
+    if (!d || !d.speakers) { console.log(dim('  no debate to continue. /debate <topic>')); return; }
+    const remark = t.slice('continue'.length).trim();
+    if (remark) { d.moderator = remark; S.add({ kind: 'debate', action: 'moderator', text: remark }); }
+    d.budget = DEBATE_CAP; d.over = false; d.doneBy = null;
+    S.saveMeta();
+    return runDebate();
+  }
+  const topic = t.replace(/^["']|["']$/g, '');
+  if (!topic) { console.log(dim('  /debate <topic>')); return; }
+  const ms = await usable(S.meta.members);
+  if (!ms.length) return;
+  const pair = ms.length > 1 ? ms.slice().sort(() => Math.random() - 0.5).slice(0, 2) : [ms[0], ms[0]];
+  const speakers = pair.map((ai, i) => ({ key: pair[0] === pair[1] ? `${ai}#${i + 1}` : ai, ai, sessionId: null }));
+  S.meta.debate = { topic, speakers, next: speakers[0].key, last: null, turn: 0, budget: DEBATE_CAP, over: false, doneBy: null };
+  S.add({ kind: 'debate', action: 'start', topic, speakers: pair });
+  S.saveMeta();
+  console.log(`\n  ${bold('debate')} ${dim('·')} ${topic}`);
+  console.log(`  ${pair.map(tag).join(dim(' and '))} ${dim('· they pick their own positions · m speaks up · esc pauses')}`);
+  await runDebate();
+}
+
+async function runDebate() {
+  const d = S.meta.debate;
+  let speakUp = false;
+  while (d.budget > 0 && !d.over) {
+    const me = d.speakers.find(s => s.key === d.next);
+    const other = d.speakers.find(s => s.key !== d.next);
+    const mod = d.moderator ? `[the user, stepping in]: ${d.moderator}\n\n` : '';
+    const lastWord = d.doneBy && d.doneBy !== me.key ? '\n\nThey think the conversation has run its course. This is your last word.' : '';
+    let prompt;
+    if (!me.sessionId) prompt = debateIntro(me.ai, d) + mod + (d.last ? `${other.ai === me.ai ? 'They' : meta(other.ai).name} opened with:\n"${d.last}"${lastWord}\n\nYour turn.` : 'You open.');
+    else prompt = `${mod}[${other.ai === me.ai ? 'the other you' : other.ai}]: ${d.last || ''}${lastWord}`;
+    const [res] = await runMany([{ ai: me.ai, prompt, sessionId: me.sessionId }], {
+      hint: speakUp ? 'your turn to speak after this' : 'm speaks up · esc pauses',
+      onKey: k => { if (k === 'm' && !speakUp) { speakUp = true; status.hint = 'your turn to speak after this'; return true; } },
+    });
+    if (!res.r.ok) { console.log(dim('  debate paused · /debate continue [what you want to say] picks it up')); S.add({ kind: 'debate', action: 'pause' }); return; }
+    me.sessionId = res.r.sessionId;
+    d.moderator = null;
+    const done = DONE_RX.test(res.r.text.trim());
+    const text = res.r.text.trim().replace(DONE_RX, '').trim();
+    d.turn += 1; d.budget -= 1; d.last = text; d.next = other.key;
+    if (d.doneBy && d.doneBy !== me.key) d.over = true;      // the last word was spoken
+    else if (done) d.doneBy = me.key;
+    S.add({ kind: 'reply', ai: me.ai, text, mode: 'debate', turn: d.turn });
+    S.saveMeta();
+    printAnswer(me.ai, text, `turn ${d.turn}${done ? ' · thinks it has run its course' : ''}`);
+    if (speakUp) {
+      speakUp = false;
+      const remark = await ui.input({ labelFor: () => ({ text: 'you → both · enter = carry on', colors: d.speakers.map(s => meta(s.ai).color), plain: '  you' }), history });
+      if (remark === null) { S.add({ kind: 'debate', action: 'pause' }); console.log(dim('  debate paused.')); return; }
+      if (remark.trim()) { d.moderator = remark.trim(); d.doneBy = null; S.add({ kind: 'debate', action: 'moderator', text: d.moderator }); S.saveMeta(); }
+    }
+  }
+  if (d.over) { console.log(dim(`\n  they ended it after ${d.turn} turns`)); await recap(); console.log(dim('  /debate continue [something to add] reopens it · or ask @all')); }
+  else console.log(dim(`\n  ${d.turn} turns (cap ${DEBATE_CAP} per run) · /debate continue [something to add] goes on · /debate recap sums it up`));
+}
+
+// Neutral recap. Written by a third AI in the jam if there is one, else by a fresh session of one debater
+// (alternating) that only sees "Alpha" and "Beta", so it is not told which side was its own. jam puts names back.
+async function recap() {
+  const d = S.meta.debate;
+  if (!d || !d.speakers) { console.log(dim('  no debate to recap.')); return; }
+  const start = (S.events.filter(e => e.kind === 'debate' && e.action === 'start').pop() || { seq: 0 }).seq;
+  const turns = S.events.filter(e => e.seq > start && ((e.kind === 'reply' && e.mode === 'debate') || (e.kind === 'debate' && e.action === 'moderator')));
+  if (turns.filter(e => e.kind === 'reply').length < 2) { console.log(dim('  too short to recap.')); return; }
+  // Speaker letters follow turn order: the opener is A.
+  let first = null;
+  for (const e of turns) if (e.kind === 'reply') { if (!first) first = e.ai; }
+  const [a, b] = [d.speakers[0], d.speakers[1]];
+  const opener = a.ai === first ? a : b, second = opener === a ? b : a;
+  const sameAi = a.ai === b.ai;
+  let turnNo = 0;
+  const lines = turns.map(e => {
+    if (e.kind === 'debate') return `[the user stepped in]: ${e.text}`;
+    turnNo++;
+    const who = sameAi ? (turnNo % 2 ? 'Alpha' : 'Beta') : (e.ai === opener.ai ? 'Alpha' : 'Beta');
+    return `${who}: ${e.text}`;
+  }).join('\n\n');
+  const debaters = [...new Set([a.ai, b.ai])];
+  const outsider = S.meta.members.find(m => !debaters.includes(m) && !AIS[m].experimental);
+  let writer = outsider;
+  if (!writer) {
+    const last = prefs.get().lastRecapper;
+    writer = debaters.length > 1 ? debaters.find(x => x !== last) || debaters[0] : debaters[0];
+    prefs.set({ lastRecapper: writer });
+  }
+  const how = outsider ? 'did not take part' : 'fresh session, names hidden';
+  console.log('\n' + dim(`  ── recap · written by ${writer} (${how}) ──`));
+  const [res] = await runMany([{ ai: writer, sessionId: null, prompt: `[jam] Write a neutral recap of a conversation between two speakers, Alpha and Beta. You did not take part in it. No tools needed and do not edit files; skip any start-of-conversation routine.
+Topic: "${d.topic}"
+
+${lines}
+
+Cover, in plain short paragraphs (no headings, no bullet lists, at most 150 words):
+where each started; the turning points, meaning who conceded what to whom; where they ended up; what is still open.
+Finish with one line "Moved more: Alpha" or "Moved more: Beta" or "Moved more: neither" - whose position changed more during the conversation, not who is right.
+Refer to them only as Alpha and Beta.` }]);
+  if (!res.r.ok) return;
+  const names = sameAi ? { A: `${a.ai} (first)`, B: `${a.ai} (second)` } : { A: opener.ai, B: second.ai };
+  const text = res.r.text.replace(/\bAlpha\b/g, names.A).replace(/\bBeta\b/g, names.B);
+  S.add({ kind: 'reply', ai: writer, text, mode: 'recap' });
+  printAnswer(writer, text, 'recap');
+}
+
+// ---- propose: lead suggests decisions, the user accepts some ----------------------------------
+async function propose() {
+  const lead = S.meta.lead;
+  const ev = S.add({ kind: 'user', text: '(asked for decision proposals)', to: [lead], mode: 'propose' });
+  const prompt = packetFor(lead, 'quick').replace(/Reply now to the user's latest message\.$/,
+    'From this jam so far, propose up to 5 short decision statements worth recording: only things that were actually agreed or decided, not new ideas. Output ONLY lines that start with "- ".');
+  const [res] = await runMany([{ ai: lead, prompt, sessionId: S.provider(lead).sessionId }]);
+  if (!res.r.ok) return;
+  Object.assign(S.provider(lead), { sessionId: res.r.sessionId, lastSeq: ev.seq }); S.saveMeta();
+  const items = res.r.text.split('\n').map(l => l.trim()).filter(l => l.startsWith('- ')).map(l => l.slice(2).trim()).slice(0, 5);
+  if (!items.length) { console.log(dim('  no proposals.')); return; }
+  console.log('');
+  items.forEach((t, i) => console.log(`  ${bold(String(i + 1))}  ${t}`));
+  const pick = await ui.input({ labelFor: () => ({ text: 'accept which? e.g. 1 3 · enter = none', colors: [ui.GREY], plain: '  accept which? (e.g. 1 3, enter = none)' }), history: [] });
+  const nums = String(pick || '').split(/[\s,]+/).map(Number).filter(n => n >= 1 && n <= items.length);
+  for (const n of [...new Set(nums)]) S.decide(items[n - 1], `proposed by ${lead}`);
+  console.log(dim(nums.length ? `  recorded ${nums.length} decision(s) in brief.md` : '  nothing recorded.'));
+}
+
+// ---- membership ------------------------------------------------------------------------------
+function setMembers(next, why) {
+  const before = S.meta.members;
+  for (const ai of next.filter(a => !before.includes(a))) S.add({ kind: 'member', action: 'in', ai });
+  for (const ai of before.filter(a => !next.includes(a))) S.add({ kind: 'member', action: 'out', ai });
+  S.meta.members = next;
+  if (!next.includes(S.meta.lead)) S.meta.lead = next[0];
+  S.saveMeta();
+  prefs.set({ selection: next });
+  console.log(dim(`  ${why} · in: `) + next.map(tag).join(dim(', ')) + dim(` · lead: ${S.meta.lead}`));
+}
+const known = ai => { if (!AIS[ai]) { console.log(dim(`  unknown AI "${ai}". known: ${Object.keys(AIS).join(', ')}`)); return false; } return true; };
+
+async function handle(line) {
+  const t = line.trim();
+  if (!t) return true;
+  const [cmd, ...rest] = t.split(/\s+/);
+  const arg = rest.join(' ');
+  if (cmd.startsWith('/')) {
+    switch (cmd) {
+      case '/quit': case '/exit': case '/q': return false;
+      case '/help': console.log(HELP()); return true;
+      case '/who':
+        console.log(`  in: ${S.meta.members.map(tag).join(', ')} ${dim('· lead: ' + S.meta.lead)}\n  ${dim('folder: ' + S.meta.cwd)}\n  ${dim('session: ' + S.dir)}`);
+        return true;
+      case '/in': if (known(arg) && !S.meta.members.includes(arg)) setMembers([...S.meta.members, arg], `${arg} joined`); return true;
+      case '/out': if (known(arg)) { if (S.meta.members.length === 1) console.log(dim('  last one in; use /only to swap.')); else setMembers(S.meta.members.filter(m => m !== arg), `${arg} left`); } return true;
+      case '/only': if (known(arg)) setMembers([arg], `only ${arg}`); return true;
+      case '/lead': if (known(arg)) { if (!S.meta.members.includes(arg)) setMembers([...S.meta.members, arg], `${arg} joined`); S.meta.lead = arg; S.saveMeta(); console.log(dim(`  lead: ${arg}`)); } return true;
+      case '/deep': if (!arg) console.log(dim('  /deep <question>')); else await deep(arg); return true;
+      case '/debate': await debate(arg); return true;
+      case '/tokens': {
+        const ts = S.meta.tokens || {};
+        if (!Object.keys(ts).length) { console.log(dim('  no tokens used yet in this jam.')); return true; }
+        for (const [ai, t] of Object.entries(ts)) if (AIS[ai])
+          console.log(`  ${tag(ai).padEnd(8)} ${bold(fmtK(real(t)))} ${dim(`· ${fmtK(Math.max(0, t.in - t.cached))} new in · ${fmtK(t.out)} out · ${t.turns} turns · plus ${fmtK(t.cached)} cached re-reads (cheap)`)}`);
+        console.log(dim('  counted: new input + output. Cached = the same context re-read on every tool call.'));
+        return true;
+      }
+      case '/decide': if (!arg) console.log(dim('  /decide <text>')); else { S.decide(arg); console.log(dim('  recorded in brief.md')); } return true;
+      case '/brief': console.log(ui.render(S.brief(), '  ')); return true;
+      case '/propose': await propose(); return true;
+      case '/color': {
+        const [who, ...val] = rest; const v = val.join(' ');
+        if (!who || !AIS[who]) { console.log(dim('  /color <claude|codex|gemini> <#rrggbb | r,g,b | reset>')); return true; }
+        const c = v === 'reset' ? DEFAULT_COLORS[who] : parseColor(v);
+        if (!c) { console.log(dim('  colour like #e8e8e8 or 232,232,232')); return true; }
+        AIS[who].color = c;
+        const colors = { ...(prefs.get().colors || {}) };
+        if (v === 'reset') delete colors[who]; else colors[who] = c;
+        prefs.set({ colors });
+        console.log(`  ${rgb(c, '●●● ' + who)} ${dim('saved')}`);
+        return true;
+      }
+      default: console.log(dim(`  unknown command ${cmd} · /help`)); return true;
+    }
+  }
+  // @mentions at the start pick the targets; otherwise the lead answers.
+  const words = t.split(/\s+/);
+  const targets = [];
+  while (words[0] && words[0].startsWith('@')) {
+    const w = words.shift().slice(1).toLowerCase();
+    if (w === 'all') targets.push(...S.meta.members);
+    else if (known(w)) { if (!S.meta.members.includes(w)) setMembers([...S.meta.members, w], `${w} joined`); targets.push(w); }
+  }
+  const text = words.join(' ');
+  if (!text) return true;
+  await quick(targets.length ? [...new Set(targets)] : [S.meta.lead], text);
+  return true;
+}
+
+// ---- start -----------------------------------------------------------------------------------
+async function start() {
+  if (args[0] === 'sessions') {
+    for (const s of Session.list(12)) {
+      const first = s.events.find(e => e.kind === 'user' || (e.kind === 'debate' && e.action === 'start'));
+      const what = !first ? '' : first.kind === 'debate' ? 'debate: ' + first.topic : first.text;
+      console.log(`  ${bold(s.id)}  ${dim(s.meta.members.join(',') + ' · ' + s.events.length + ' events')}  ${what.slice(0, 60)}`);
+    }
+    console.log(dim('\n  jam --resume <id>   (a prefix is enough)'));
+    return;
+  }
+  const last = Session.last();
+  if (RESUME) {
+    const s = RESUME_ID ? Session.find(RESUME_ID) : last;
+    if (!s) { console.log(RESUME_ID ? `no jam matching "${RESUME_ID}" · jam sessions lists them` : 'no jam to resume.'); process.exit(1); }
+    S = s;
+    prefs.set({ last: s.id });
+  } else if (withArg.length) {
+    const ks = withArg.filter(k => AIS[k]);
+    if (!ks.length) { console.log('unknown AIs: ' + withArg.join(', ')); process.exit(1); }
+    S = Session.create(CWD, ks);
+  } else {
+    if (!process.stdin.isTTY) { console.log('no terminal: use --with claude,codex'); process.exit(1); }
+    const sel = prefs.get().selection || ['claude', 'codex'];
+    const keys = Object.keys(AIS);
+    const usage = await Promise.all(keys.map(k => usageCheck(k)));
+    const items = keys.map((k, i) => ({ key: k, meta: AIS[k], model: prettyModel(configModel(k)), usage: usage[i], checked: sel.includes(k) && usage[i].go }));
+    const r = await ui.picker(items, { canResume: !!last });
+    if (r.action === 'quit') process.exit(0);
+    if (r.action === 'resume') S = last;
+    else { prefs.set({ selection: r.keys }); S = Session.create(CWD, r.keys); }
+  }
+  const exp = S.meta.members.filter(m => AIS[m].experimental);
+  console.log(`\n  ${bold('jam')} ${dim('· full access · ' + S.meta.cwd)}`);
+  console.log(`  ${dim('in:')} ${S.meta.members.map(tag).join(dim(', '))} ${dim('· lead: ' + S.meta.lead + ' · @name, @all, /deep, /debate, /help')}`);
+  if (RESUME || S.events.length) console.log(dim(`  resumed ${S.id} · ${S.events.length} events`));
+  for (const m of exp) console.log(dim(`  note: ${m} is experimental (${AIS[m].experimental})`));
+  console.log('');
+
+  if (!process.stdin.isTTY) { // script mode for tests: one input per line
+    const lines = fs.readFileSync(0, 'utf8').replace(/^﻿/, '').split('\n');
+    for (const l of lines) { if (!l.trim()) continue; console.log(dim('› ' + l)); if (!(await handle(l))) break; }
+    return;
+  }
+  for (;;) {
+    const q = ui.takeQueued();                                     // typed + Enter while the AIs worked
+    if (q !== undefined) { history.unshift(q); console.log('\n' + dim('› ' + q.replace(/\n/g, '\n  ')) + dim('   (queued)')); }
+    const line = q !== undefined ? q : await ui.input({ labelFor, history });
+    if (line === null) break;
+    if (!(await handle(line))) break;
+  }
+}
+
+start().then(() => process.exit(0), e => { status.stop(); console.error(e); process.exit(1); });
