@@ -1,5 +1,5 @@
 # jam audio capture: WASAPI, no installs. Prints one JSON line per ~21 ms hop to stdout:
-#   {"b":bass,"m":mid,"h":high,"r":rms,"s":[16 log bands 40 Hz-16 kHz]}   (raw magnitudes; lib/audio.cjs normalises)
+#   {"b":bass,"m":mid,"h":high,"r":rms,"s":[32 log bands 40 Hz-16 kHz]}   (raw magnitudes; lib/audio.cjs normalises)
 # -Device "<part of a capture device name>" (e.g. "What U Hear", "Stereomix", "CABLE Output"),
 # empty or "loopback" = whatever the default playback device is playing. -List prints capture devices.
 # Exits when stdin closes (the parent jam process went away).
@@ -62,7 +62,7 @@ namespace JamAudio {
 
   public static class Capture {
     const int eRender = 0, eCapture = 1, ACTIVE = 1, LOOPBACK = 0x00020000, SILENT = 0x2;
-    const int BANDS = 16;
+    const int BANDS = 32;
     static int N = 2048, HOP = 1024;  // ~43 ms window, ~21 ms hop; doubled above 60 kHz
 
     static void Check(int hr, string what) { if (hr < 0) throw new Exception(what + " failed: 0x" + hr.ToString("X8")); }

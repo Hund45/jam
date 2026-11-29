@@ -10,7 +10,10 @@ let written = '';
 const fakeOut = Object.assign(new EventEmitter(), { isTTY: true, columns: 40, write(s) { written += s; return true; } });
 Object.defineProperty(process, 'stdin', { value: fakeIn, configurable: true });
 Object.defineProperty(process, 'stdout', { value: fakeOut, configurable: true });
+delete process.env.NO_COLOR;
+delete require.cache[require.resolve('../lib/ui.cjs')];
 const ui = require('../lib/ui.cjs');
+ui.setPlain(false);
 
 const labelFor = b => ({ text: '→ test ' + b.length, colors: [[200, 100, 50]], plain: '→ test' });
 async function run(keys, history = []) {
@@ -54,7 +57,8 @@ const log = [];
     fakeIn.emit('data', ' typed'); fakeIn.emit('data', '\r');
     assert.strictEqual(await p, 'pasted typed'); log.push('lost paste end marker does not swallow typing');
   }
-  assert.ok(written.includes('\x1b[?25h'), 'cursor shown'); log.push('cursor forced visible');
+  assert.ok(written.includes('\x1b[?25l'), 'hardware cursor hidden for the drawn prompt cursor'); log.push('hardware cursor hidden');
+  assert.ok(written.includes('\x1b[7m') && written.includes('\x1b[27m'), 'drawn inverse-video prompt cursor'); log.push('drawn prompt cursor');
   assert.ok(written.includes('\x1b[?2004h'), 'bracketed paste switched on'); log.push('bracketed paste mode on');
   // Between bands nothing is open, but keys must not get lost: they land in the next band.
   fakeIn.emit('data', 'typed in the gap');

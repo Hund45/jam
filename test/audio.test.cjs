@@ -32,15 +32,24 @@ const { Analyzer } = require('../lib/audio.cjs');
 
 console.log('audio ok');
 
-// Spectrum: 16 bands, pink-ish music reads as a fairly even row; one loud band stands out; silence goes dark.
+// Spectrum: 32 bands, pink-ish music reads as a fairly even row; one loud band stands out; silence goes dark.
 { const a = new Analyzer(); let f;
-  const pink = Array.from({ length: 16 }, (_, i) => 0.004 / Math.pow(1.15, i));
+  const pink = Array.from({ length: 32 }, (_, i) => 0.004 / Math.pow(1.15, i / 2));
   for (let t = 0; t < 2000; t += 21) f = a.push({ b: 0.02, m: 0.05, h: 0.05, s: pink }, t);
-  assert.strictEqual(f.bands.length, 16);
+  assert.strictEqual(f.bands.length, 32); assert.strictEqual(f.peaks.length, 32);
   assert.ok(Math.min(...f.bands) > 0.9, 'pink even ' + f.bands.map(v => v.toFixed(2)));
-  const spike = pink.slice(); spike[3] *= 30;
+  const spike = pink.slice(); spike[6] *= 30;
   for (let t = 2000; t < 4000; t += 21) f = a.push({ b: 0.02, m: 0.05, h: 0.05, s: spike }, t);
-  assert.ok(f.bands[3] > 0.95 && f.bands[10] < 0.25, 'spike ' + f.bands.map(v => v.toFixed(2)));
-  for (let t = 4000; t < 6000; t += 21) f = a.push({ b: 0, m: 0, h: 0, s: new Array(16).fill(0) }, t);
-  assert.ok(Math.max(...f.bands) < 0.01, 'silence ' + f.bands); }
+  assert.ok(f.bands[6] > 0.95 && f.bands[20] < 0.25, 'spike ' + f.bands.map(v => v.toFixed(2)));
+  for (let t = 4000; t < 6000; t += 21) f = a.push({ b: 0, m: 0, h: 0, s: new Array(32).fill(0) }, t);
+  assert.ok(Math.max(...f.bands) < 0.01, 'silence ' + f.bands);
+  assert.ok(f.peaks.every(p => p >= 0 && p <= 1)); }
+
+// Peak caps: hold above a falling bar, then drift down.
+{ const a = new Analyzer(); const loud = Array.from({ length: 32 }, (_, i) => 0.004 / Math.pow(1.15, i / 2)), quiet = loud.map(v => v / 10); let f;
+  for (let t = 0; t < 1000; t += 21) f = a.push({ b: 0, m: 0, h: 0, s: loud }, t);
+  f = a.push({ b: 0, m: 0, h: 0, s: quiet }, 1000); f = a.push({ b: 0, m: 0, h: 0, s: quiet }, 1021);
+  assert.ok(f.peaks[5] > f.bands[5] && f.peaks[5] > 0.95, 'cap holds');
+  for (let t = 1042; t < 4000; t += 21) f = a.push({ b: 0, m: 0, h: 0, s: quiet }, t);
+  assert.ok(f.peaks[5] < 0.9, 'cap drifts ' + f.peaks[5]); }
 console.log('spectrum ok');

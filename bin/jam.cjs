@@ -3,6 +3,7 @@
 // Council decision: memory/council/sessions/2026-11-29-jam-v1-plan/decision.md
 const fs = require('fs');
 const path = require('path');
+const { grabClipboardImages } = require('../lib/clipimg.cjs');
 const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel } = require('../lib/adapters.cjs');
 const { Session, prefs } = require('../lib/store.cjs');
 const ui = require('../lib/ui.cjs');
@@ -68,6 +69,14 @@ function maybeFresh(ai, u) {
   S.provider(ai).sessionId = null;
   status.log(dim(`    ${ai} read ${fmtK(u.in)} tokens of context that turn; its next turn starts a fresh session with the brief + recent messages`));
 }
+// Pasted images (Alt+V / empty paste in the editor): saved into the session folder, shown as [image N] chips; the
+// message that still contains a chip carries the file (Codex: --image, everyone: path in the transcript).
+let pasted = [], imageCount = 0;
+async function onPasteImage() {
+  const files = await grabClipboardImages(path.join(S.dir, 'images'), imageCount + 1);
+  if (!files.length) { status.log(dim('    no image on the clipboard')); return null; }
+  return files.map(file => { const chip = `[image ${++imageCount}]`; pasted.push({ chip, file }); return chip; }).join(' ');
+}
 function tokenTotals() {
   const ts = S.meta.tokens || {};
   const ais = Object.keys(ts).filter(a => AIS[a]);
@@ -121,16 +130,21 @@ In the conversation:
   esc                     stop the AIs that are working`;
 }
 
+// A short go-signal to several AIs = work round (everyone starts its agreed part); otherwise parallel = discuss only.
+// Without this, one AI read "do not edit unless explicitly asked" strictly and only acknowledged "go".
+const GO = /^((ok(ay)?|alright|yes|yep|nice|good|cool|great)[\s,!.]*)*(let'?s\s+)?(go|build( it)?|do it|ship it|start)\b/i;
+const isGo = text => text.length < 160 && GO.test(text.trim());
+
 function framing(ai, mode) {
   const others = S.meta.members.filter(m => m !== ai).map(m => meta(m).name).join(', ') || 'nobody else yet';
   return `[jam] You are ${meta(ai).name} in a jam: one shared terminal conversation between the user and several AIs (also in: ${others}).
 You have your full normal tools, MCP servers and instructions, exactly as in your own CLI, and nothing asks for approval. Working folder: ${S.meta.cwd}. Do whatever the task needs; just never wipe drives, system folders or the whole user folder.
 Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conversation routine quick and silent: the user wants a fast, fluid conversation.
-Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.${mode !== 'quick' ? '\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.${mode === 'go' ? '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Other AIs work at the same time: coordinate files via the mailbox (check/lease) and stay in the files you agreed on.' : ''}${mode !== 'quick' && mode !== 'go' ? '\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
-  if (e.kind === 'user') return `user${e.mode === 'deep' ? ' (deep question, to everyone)' : e.to?.length ? ' → ' + e.to.join(', ') : ''}: ${e.text}`;
+  if (e.kind === 'user') return `user${e.mode === 'deep' ? ' (deep question, to everyone)' : e.to?.length ? ' → ' + e.to.join(', ') : ''}: ${e.text}${e.images?.length ? '\n' + e.images.map(p => `${p.chip} = ${p.file} (pasted screenshot; open/view the file)`).join('\n') : ''}`;
   if (e.kind === 'reply') return `${e.ai}${e.mode === 'blind' ? ' (blind answer)' : e.mode === 'discuss' ? ' (discussion)' : e.mode === 'debate' ? (e.side ? ` (debate, arguing ${e.side})` : ' (debate)') : e.mode === 'recap' ? ' (debate recap)' : ''}: ${e.text}`;
   if (e.kind === 'debate') return `[jam] debate ${e.action === 'start' ? (e.speakers ? `started between ${e.speakers.join(' and ')}: "${e.topic}"` : `started: "${e.topic}" - ${e.for} argues FOR, ${e.against} argues AGAINST`) : e.action === 'moderator' ? `- the user stepped in: ${e.text}` : 'paused'}`;
   if (e.kind === 'member') return `[jam] ${e.ai} ${e.action === 'in' ? 'joined' : 'left'} the jam`;
@@ -158,27 +172,31 @@ function printAnswer(ai, text, label) {
   status.log(ui.render(text.trim()));
 }
 
+// One AI turn with live activity in the footer. handles: an array or Set that esc-to-stop cancels.
+async function runJob(j, { hold = false, handles }) {
+  status.start(j.ai, j.effort ? { ...meta(j.ai), label: `${meta(j.ai).label} · ${j.effort}` } : meta(j.ai));
+  const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => status.log(`  ${rgb(meta(j.ai).color, '│')} ${dim(j.ai.padEnd(7) + ev.text)}`) });
+  if (handles.add) handles.add(h); else handles.push(h);
+  const r = await h.promise;
+  if (handles.delete) handles.delete(h);
+  noteModel(j.ai, r);
+  addTokens(j.ai, r.usage);
+  status.set(j.ai, r.ok ? (hold ? 'held' : 'done') : r.cancelled ? 'stopped' : 'failed');
+  if (!hold && r.ok && j.onDone) j.onDone(r);
+  if (!r.ok && !r.cancelled) {
+    status.log(`  ${rgb([200, 120, 90], '✗')} ${tag(j.ai)} ${dim(r.error)}`);
+    if (r.limited) { usageMark(j.ai, r.error); status.log(dim(`    marked ${j.ai} as out of usage; /out ${j.ai} or wait for the reset`)); }
+  }
+  return { ...j, r };
+}
+
 // Run several turns in parallel with live activity, the equalizer and esc-to-stop.
 async function runMany(jobs, { hold = false, hint = '' } = {}) {
   const handles = [];
   let stopped = false;
   status.hint = hint;
-  const off = ui.workInput({ labelFor, history, onCancel: () => { if (!stopped) { stopped = true; handles.forEach(h => h.cancel()); status.note = 'stopping…'; status.draw(); } } });
-  const results = await Promise.all(jobs.map(async j => {
-    status.start(j.ai, j.effort ? { ...meta(j.ai), label: `${meta(j.ai).label} · ${j.effort}` } : meta(j.ai));
-    const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, onEvent: ev => status.log(`  ${rgb(meta(j.ai).color, '│')} ${dim(j.ai.padEnd(7) + ev.text)}`) });
-    handles.push(h);
-    const r = await h.promise;
-    noteModel(j.ai, r);
-    addTokens(j.ai, r.usage);
-    status.set(j.ai, r.ok ? (hold ? 'held' : 'done') : r.cancelled ? 'stopped' : 'failed');
-    if (!hold && r.ok && j.onDone) j.onDone(r);
-    if (!r.ok && !r.cancelled) {
-      status.log(`  ${rgb([200, 120, 90], '✗')} ${tag(j.ai)} ${dim(r.error)}`);
-      if (r.limited) { usageMark(j.ai, r.error); status.log(dim(`    marked ${j.ai} as out of usage; /out ${j.ai} or wait for the reset`)); }
-    }
-    return { ...j, r };
-  }));
+  const off = ui.workInput({ labelFor, history, onPasteImage, onCancel: () => { if (!stopped) { stopped = true; handles.forEach(h => h.cancel()); status.note = 'stopping…'; status.draw(); } } });
+  const results = await Promise.all(jobs.map(j => runJob(j, { hold, handles })));
   off();
   status.stop();
   if (stopped) console.log(dim('  stopped.'));
@@ -196,24 +214,73 @@ async function usable(ais) {
 // reasoning, also for "yep, we're back". Plain chat to Codex runs low; work words or a leading ! keep its configured
 // effort (medium); /deep, /debate, blind rounds and recaps never pass an override. The status line shows "low".
 const LOW_EFFORT = { codex: 'low' };
-const WORK = /(go|build|fix|implement|commit|push|do it|start|write|refactor|debug|test)/i;
+const WORK = /\b(go|build|fix|implement|commit|push|do it|start|write|refactor|debug|test)\b/i;
 const effortFor = (ai, text, think) => (!think && LOW_EFFORT[ai] && !WORK.test(text)) ? LOW_EFFORT[ai] : undefined;
 
-async function quick(targets, text, { think = false } = {}) {
+// Lanes: every AI has its own queue, so a message to a free AI starts at once while another AI keeps working.
+// Messages that pile up for a busy AI go out together as its next turn. One footer/esc for all running lanes;
+// /commands (deep, debate, ...) wait until every lane is idle.
+const lanes = {};
+const lane = ai => (lanes[ai] ||= { busy: false, pending: [] });
+const lanesBusy = () => Object.values(lanes).some(l => l.busy);
+let work = null;                                                   // { off, handles, stopped } while any lane runs
+function workStart() {
+  if (work) return;
+  const w = work = { handles: new Set(), stopped: false };
+  w.off = ui.workInput({ labelFor, history, onPasteImage, onCancel: () => {
+    if (w.stopped) return;
+    w.stopped = true;
+    for (const l of Object.values(lanes)) l.pending.length = 0;
+    w.handles.forEach(h => h.cancel()); status.note = 'stopping…'; status.draw();
+  } });
+}
+function workEnd() {
+  if (!work || lanesBusy()) return;
+  const w = work; work = null;
+  w.off(); status.stop();
+  if (w.stopped) console.log(dim('  stopped.'));
+}
+
+async function quick(targets, text, { think = false, images = [] } = {}) {
   targets = await usable(targets);
   if (!targets.length) return;
-  const ev = S.add({ kind: 'user', text, to: targets, mode: 'quick' });
-  await runMany(targets.map(ai => ({
-    ai, prompt: packetFor(ai, targets.length > 1 ? 'parallel' : 'quick'), sessionId: S.provider(ai).sessionId,
-    effort: effortFor(ai, text, think),
-    onDone: r => {
-      Object.assign(S.provider(ai), { sessionId: r.sessionId, lastSeq: ev.seq });
-      maybeFresh(ai, r.usage);
-      S.saveMeta();
-      S.add({ kind: 'reply', ai, text: r.text, mode: 'quick', replyTo: ev.seq });
-      printAnswer(ai, r.text);
-    },
-  })));
+  const ev = S.add({ kind: 'user', text, to: targets, mode: 'quick', ...(images.length ? { images } : {}) });
+  const mode = targets.length > 1 ? (isGo(text) ? 'go' : 'parallel') : 'quick';
+  for (const ai of targets) {
+    const l = lane(ai);
+    l.pending.push({ ev, text, think, images, mode });
+    if (l.busy) status.log(dim(`    queued for ${ai}: it is still working; it gets this as its next turn`));
+    else runLane(ai);
+  }
+}
+
+async function runLane(ai) {
+  const l = lane(ai);
+  if (l.busy || !l.pending.length) return;
+  l.busy = true;
+  workStart();
+  const w = work;
+  try {
+    while (l.pending.length && !w.stopped) {
+      const batch = l.pending.splice(0), last = batch[batch.length - 1];
+      const mode = batch.some(b => b.mode === 'go') ? 'go' : last.mode;
+      await runJob({
+        ai, prompt: packetFor(ai, mode), sessionId: S.provider(ai).sessionId,
+        effort: batch.every(b => effortFor(ai, b.text, b.think)) ? effortFor(ai, last.text, last.think) : undefined,
+        images: batch.flatMap(b => b.images.map(p => p.file)),
+        onDone: r => {
+          Object.assign(S.provider(ai), { sessionId: r.sessionId, lastSeq: last.ev.seq });
+          maybeFresh(ai, r.usage);
+          S.saveMeta();
+          S.add({ kind: 'reply', ai, text: r.text, mode: 'quick', replyTo: last.ev.seq });
+          printAnswer(ai, r.text);
+        },
+      }, { handles: w.handles });
+    }
+  } finally {
+    l.busy = false;
+    workEnd();
+  }
 }
 
 // ---- deep: blind round on a frozen packet with fresh sessions, reveal, one discussion round ---
@@ -490,7 +557,11 @@ async function handle(line) {
   }
   const text = words.join(' ');
   if (!text) return true;
-  await quick(targets.length ? [...new Set(targets)] : [S.meta.lead], text, { think });
+  const images = pasted.filter(p => text.includes(p.chip));
+  pasted = [];
+  // No @name: the lead, or whoever is free if the lead is still working.
+  const free = [S.meta.lead, ...S.meta.members].find(m => !lane(m).busy) || S.meta.lead;
+  await quick(targets.length ? [...new Set(targets)] : [free], text, { think, images });
   return true;
 }
 
@@ -535,16 +606,42 @@ async function start() {
 
   if (!process.stdin.isTTY) { // script mode for tests: one input per line
     const lines = fs.readFileSync(0, 'utf8').replace(/^﻿/, '').split('\n');
-    for (const l of lines) { if (!l.trim()) continue; console.log(dim('› ' + l)); if (!(await handle(l))) break; }
+    for (const l of lines) { if (!l.trim()) continue; console.log(dim('› ' + l)); if (!(await handle(l))) break; await lanesIdle(); }
     return;
   }
+  const later = [];                                                // /commands typed while lanes ran: run once idle
   for (;;) {
-    const q = ui.takeQueued();                                     // typed + Enter while the AIs worked
-    if (q !== undefined) { history.unshift(q); console.log('\n' + dim('› ' + q.replace(/\n/g, '\n  ')) + dim('   (queued)')); }
-    const line = q !== undefined ? q : await ui.input({ labelFor, history });
+    if (lanesBusy()) {                                             // lanes running: messages go out at once
+      const q = await nextWhileBusy();
+      if (q === undefined) continue;                               // every lane finished
+      history.unshift(q);
+      if (q.trim().startsWith('/')) { later.push(q); status.log(dim(`  › ${q.trim()}   (runs when the AIs are done)`)); continue; }
+      status.log('\n' + dim('› ' + q.replace(/\n/g, '\n  ')));
+      if (!(await handle(q))) break;
+      continue;
+    }
+    let line = later.shift();
+    if (line !== undefined) console.log('\n' + dim('› ' + line.replace(/\n/g, '\n  ')));
+    else {
+      const q = ui.takeQueued();                                   // typed + Enter just before the last lane finished
+      if (q !== undefined) { history.unshift(q); console.log('\n' + dim('› ' + q.replace(/\n/g, '\n  ')) + dim('   (queued)')); }
+      line = q !== undefined ? q : await ui.input({ labelFor, history, onPasteImage });
+    }
     if (line === null) break;
     if (!(await handle(line))) break;
   }
 }
+
+// While lanes run, the footer editor queues Enter; hand those messages over as they come, or undefined once all idle.
+function nextWhileBusy() {
+  return new Promise(resolve => {
+    const t = setInterval(() => {
+      const q = ui.takeQueued();
+      if (q !== undefined) { clearInterval(t); resolve(q); }
+      else if (!lanesBusy()) { clearInterval(t); resolve(undefined); }
+    }, 80);
+  });
+}
+const lanesIdle = () => new Promise(resolve => { const t = setInterval(() => { if (!lanesBusy()) { clearInterval(t); resolve(); } }, 50); });
 
 start().then(() => { if (audioStop) audioStop(); status.stop(); process.exit(0); }, e => { if (audioStop) audioStop(); status.stop(); console.error(e); process.exit(1); });
