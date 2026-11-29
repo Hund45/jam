@@ -7,6 +7,7 @@ const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel } = requir
 const { Session, prefs } = require('../lib/store.cjs');
 const ui = require('../lib/ui.cjs');
 const { rgb, dim, bold, md, Status } = ui;
+const { startAudio, DEFAULT_DEVICE } = require('../lib/audio.cjs');
 
 const args = process.argv.slice(2);
 if (args.includes('--plain')) ui.setPlain(true);
@@ -26,6 +27,8 @@ function valueOf(flag) { const i = args.indexOf(flag); return i >= 0 ? args[i + 
 
 const status = new Status();
 const history = [];
+let audioStop = null;
+let audioDevice = DEFAULT_DEVICE;
 let S; // Session
 const meta = ai => AIS[ai];
 const tag = ai => rgb(meta(ai).color, meta(ai).label);
@@ -55,6 +58,15 @@ function addTokens(ai, u) {
   t.in += u.in; t.cached += u.cached; t.out += u.out; t.turns += 1;
   lastUsage[ai] = u;
   S.saveMeta();
+}
+// A resumed Codex session re-sends its whole history (every file it read, every diff) on each turn, so a long jam
+// gets expensive fast (19k -> 81k input over 4 turns in a test). Once one turn passes FRESH_AFTER input tokens, the
+// next turn starts a fresh session; packetFor() then sends the brief + the recent conversation instead.
+const FRESH_AFTER = { codex: 60000 };
+function maybeFresh(ai, u) {
+  if (!u || !FRESH_AFTER[ai] || u.in < FRESH_AFTER[ai]) return;
+  S.provider(ai).sessionId = null;
+  status.log(dim(`    ${ai} read ${fmtK(u.in)} tokens of context that turn; its next turn starts a fresh session with the brief + recent messages`));
 }
 function tokenTotals() {
   const ts = S.meta.tokens || {};
@@ -105,6 +117,7 @@ In the conversation:
   /propose                lead AI suggests decisions; you pick which to accept
   /brief                  show the brief · /tokens token use per AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
+  /vibe [on|off] [device] react to computer audio in the equalizer row (default: ${DEFAULT_DEVICE})
   esc                     stop the AIs that are working`;
 }
 
@@ -152,8 +165,8 @@ async function runMany(jobs, { hold = false, hint = '' } = {}) {
   status.hint = hint;
   const off = ui.workInput({ labelFor, history, onCancel: () => { if (!stopped) { stopped = true; handles.forEach(h => h.cancel()); status.note = 'stopping…'; status.draw(); } } });
   const results = await Promise.all(jobs.map(async j => {
-    status.start(j.ai, meta(j.ai));
-    const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, onEvent: ev => status.log(`  ${rgb(meta(j.ai).color, '│')} ${dim(j.ai.padEnd(7) + ev.text)}`) });
+    status.start(j.ai, j.effort ? { ...meta(j.ai), label: `${meta(j.ai).label} · ${j.effort}` } : meta(j.ai));
+    const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, onEvent: ev => status.log(`  ${rgb(meta(j.ai).color, '│')} ${dim(j.ai.padEnd(7) + ev.text)}`) });
     handles.push(h);
     const r = await h.promise;
     noteModel(j.ai, r);
@@ -179,14 +192,23 @@ async function usable(ais) {
 }
 
 // ---- quick: lead, @name or @all --------------------------------------------------------------
-async function quick(targets, text) {
+// Reasoning effort per turn (agreed 2026-11-30, a one-session trial): Codex burns ~9x Claude's output on hidden
+// reasoning, also for "yep, we're back". Plain chat to Codex runs low; work words or a leading ! keep its configured
+// effort (medium); /deep, /debate, blind rounds and recaps never pass an override. The status line shows "low".
+const LOW_EFFORT = { codex: 'low' };
+const WORK = /(go|build|fix|implement|commit|push|do it|start|write|refactor|debug|test)/i;
+const effortFor = (ai, text, think) => (!think && LOW_EFFORT[ai] && !WORK.test(text)) ? LOW_EFFORT[ai] : undefined;
+
+async function quick(targets, text, { think = false } = {}) {
   targets = await usable(targets);
   if (!targets.length) return;
   const ev = S.add({ kind: 'user', text, to: targets, mode: 'quick' });
   await runMany(targets.map(ai => ({
     ai, prompt: packetFor(ai, targets.length > 1 ? 'parallel' : 'quick'), sessionId: S.provider(ai).sessionId,
+    effort: effortFor(ai, text, think),
     onDone: r => {
       Object.assign(S.provider(ai), { sessionId: r.sessionId, lastSeq: ev.seq });
+      maybeFresh(ai, r.usage);
       S.saveMeta();
       S.add({ kind: 'reply', ai, text: r.text, mode: 'quick', replyTo: ev.seq });
       printAnswer(ai, r.text);
@@ -354,7 +376,7 @@ async function propose() {
     'From this jam so far, propose up to 5 short decision statements worth recording: only things that were actually agreed or decided, not new ideas. Output ONLY lines that start with "- ".');
   const [res] = await runMany([{ ai: lead, prompt, sessionId: S.provider(lead).sessionId }]);
   if (!res.r.ok) return;
-  Object.assign(S.provider(lead), { sessionId: res.r.sessionId, lastSeq: ev.seq }); S.saveMeta();
+  Object.assign(S.provider(lead), { sessionId: res.r.sessionId, lastSeq: ev.seq }); maybeFresh(lead, res.r.usage); S.saveMeta();
   const items = res.r.text.split('\n').map(l => l.trim()).filter(l => l.startsWith('- ')).map(l => l.slice(2).trim()).slice(0, 5);
   if (!items.length) { console.log(dim('  no proposals.')); return; }
   console.log('');
@@ -387,6 +409,41 @@ async function handle(line) {
     switch (cmd) {
       case '/quit': case '/exit': case '/q': return false;
       case '/help': console.log(HELP()); return true;
+      case '/vibe': {
+        let args = arg;
+        let mode = '';
+        const first = /^\S+/.exec(args)?.[0]?.toLowerCase() || '';
+        const selectingDevice = first === 'device';
+        if (first === 'on' || first === 'off') { mode = first; args = args.slice(first.length).trim(); }
+        else if (selectingDevice) args = args.slice(first.length).trim();
+        if (args) audioDevice = args.replace(/^['"]|['"]$/g, '');
+        const enable = mode ? mode === 'on' : (args || selectingDevice) ? true : !audioStop;
+        if (!enable) {
+          if (audioStop) audioStop();
+          audioStop = null;
+          status.setVibeEnabled(false);
+          console.log(dim('  vibe off'));
+          return true;
+        }
+        if (audioStop) audioStop();
+        if (status.vibe) status.setVibeEnabled(false);
+        console.log(dim(`  vibe on · ${audioDevice}`));
+        status.setVibeEnabled(true);
+        audioStop = startAudio({
+          device: audioDevice,
+          onFrame: frame => status.setAudio(frame),
+          onInfo: info => {
+            if (info.ready) status.log(`  listening to ${info.device} (${info.mode})`);
+            else if (info.error) {
+              if (audioStop) audioStop();
+              audioStop = null;
+              status.setVibeEnabled(false);
+              status.log(`  vibe error: ${info.error}`);
+            }
+          },
+        });
+        return true;
+      }
       case '/who':
         console.log(`  in: ${S.meta.members.map(tag).join(', ')} ${dim('· lead: ' + S.meta.lead)}\n  ${dim('folder: ' + S.meta.cwd)}\n  ${dim('session: ' + S.dir)}`);
         return true;
@@ -423,7 +480,8 @@ async function handle(line) {
     }
   }
   // @mentions at the start pick the targets; otherwise the lead answers.
-  const words = t.split(/\s+/);
+  const think = t.startsWith('!');                                // !message = full reasoning effort this turn
+  const words = (think ? t.slice(1) : t).trim().split(/\s+/);
   const targets = [];
   while (words[0] && words[0].startsWith('@')) {
     const w = words.shift().slice(1).toLowerCase();
@@ -432,7 +490,7 @@ async function handle(line) {
   }
   const text = words.join(' ');
   if (!text) return true;
-  await quick(targets.length ? [...new Set(targets)] : [S.meta.lead], text);
+  await quick(targets.length ? [...new Set(targets)] : [S.meta.lead], text, { think });
   return true;
 }
 
@@ -489,4 +547,4 @@ async function start() {
   }
 }
 
-start().then(() => process.exit(0), e => { status.stop(); console.error(e); process.exit(1); });
+start().then(() => { if (audioStop) audioStop(); status.stop(); process.exit(0); }, e => { if (audioStop) audioStop(); status.stop(); console.error(e); process.exit(1); });
