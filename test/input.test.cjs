@@ -55,7 +55,15 @@ const log = [];
     assert.strictEqual(await p, 'pasted typed'); log.push('lost paste end marker does not swallow typing');
   }
   assert.ok(written.includes('\x1b[?25h'), 'cursor shown'); log.push('cursor forced visible');
-  assert.ok(written.includes('\x1b[?2004h') && written.includes('\x1b[?2004l'), 'bracketed paste switched on and off'); log.push('bracketed paste mode toggled');
+  assert.ok(written.includes('\x1b[?2004h'), 'bracketed paste switched on'); log.push('bracketed paste mode on');
+  // Between bands nothing is open, but keys must not get lost: they land in the next band.
+  fakeIn.emit('data', 'typed in the gap');
+  assert.strictEqual(await run(['!', '\r']), 'typed in the gap!'); log.push('keys typed between bands are kept');
+  fakeIn.emit('data', 'queued in the gap\r');
+  assert.strictEqual(ui.takeQueued(), 'queued in the gap'); log.push('enter between bands queues');
+  let rawOff = 0; fakeIn.setRawMode = v => { if (!v) rawOff++; };
+  await run(['x', '\r']); await run(['y', '\r']);
+  assert.strictEqual(rawOff, 0, 'raw mode never switched off between bands'); log.push('raw mode held for the session');
   assert.ok(!/undefined|NaN/.test(written), 'no undefined/NaN in output'); log.push('clean output');
   process.stderr.write('ok: ' + log.join(', ') + String.fromCharCode(10));
 })().catch(e => { console.error('FAIL after: ' + log.join(', ') + '\n', e); process.exit(1); });

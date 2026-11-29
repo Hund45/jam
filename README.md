@@ -23,15 +23,16 @@ working AIs · `/quit`.
 Open debate: `/debate <topic>`, no options on purpose. Two AIs (random order, each in its own fresh session) pick
 the position they actually find convincing, may change it, decide themselves when to push or give ground, and end
 a turn with `[done]` when they think it has run its course (the other gets the last word). Safety cap 10 turns per
-run (usage); `/debate continue [something to add]` goes on. Press `m` during a debate to speak up after the
-current turn; esc pauses. When they end it themselves, a neutral recap follows (also `/debate recap`): written by a
+run (usage); `/debate continue [something to add]` goes on. Type during a debate and press Enter to step in:
+they hear it at the next turn (a command or @name pauses the debate instead); esc pauses. When they end it themselves, a neutral recap follows (also `/debate recap`): written by a
 third AI in the jam if there is one, else by a fresh session of one debater, alternating, that only sees "Alpha" and
 "Beta" (names put back afterwards); it ends with "Moved more: …" (whose position changed most, not who is right).
 The debate lands in the jam transcript, so `@all what did you take from that?` works.
 Note: Codex's resumed session re-reads its whole history each turn, so its input grows per turn (19k → 81k over 4
 turns in a test); Claude's stays ~20-24k.
 
-Input bar: own line editor (`ui.input`), a wide shaded bar whose left edge takes the colour of whoever will receive
+Footer (like Claude Code): the input band stays anchored under the output, also while the AIs work, with the
+equalizers above it; Enter while working queues the message. Input bar: own line editor (`ui.input`), a wide shaded bar whose left edge takes the colour of whoever will receive
 the message, with a live label above ("→ codex · GPT-6 Astra (medium)"). Multi-line paste, history (↑/↓), esc
 clears, ctrl+c quits. Every answer shows the model that produced it and its tokens (in/out); the input bar shows
 running token totals per AI on the right; `/tokens` gives the breakdown. Counted = new input + output; cached

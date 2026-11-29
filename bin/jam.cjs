@@ -98,7 +98,7 @@ In the conversation:
   <message>               goes to the lead AI (quick, cheapest)
   @codex <message>        goes to codex · @all goes to everyone in parallel
   /deep <question>        blind round: everyone answers alone, reveal, then one discussion round
-  /debate <topic>         two AIs argue it out, picking their own positions; m = speak up, esc = pause
+  /debate <topic>         two AIs argue it out, picking their own positions; type to step in, esc = pause
                           /debate continue [what you want to say] · /debate recap
   /in gemini  /out claude  /only codex  /lead codex  /who
   /decide <text>          record a decision (goes into brief.md, every AI sees it)
@@ -146,11 +146,11 @@ function printAnswer(ai, text, label) {
 }
 
 // Run several turns in parallel with live activity, the equalizer and esc-to-stop.
-async function runMany(jobs, { hold = false, onKey = null, hint = '' } = {}) {
+async function runMany(jobs, { hold = false, hint = '' } = {}) {
   const handles = [];
   let stopped = false;
   status.hint = hint;
-  const off = ui.onCancelKey(() => { if (!stopped) { stopped = true; handles.forEach(h => h.cancel()); status.note = 'stopping…'; } }, onKey);
+  const off = ui.workInput({ labelFor, history, onCancel: () => { if (!stopped) { stopped = true; handles.forEach(h => h.cancel()); status.note = 'stopping…'; status.draw(); } } });
   const results = await Promise.all(jobs.map(async j => {
     status.start(j.ai, meta(j.ai));
     const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, onEvent: ev => status.log(`  ${rgb(meta(j.ai).color, '│')} ${dim(j.ai.padEnd(7) + ev.text)}`) });
@@ -225,7 +225,7 @@ async function deep(text) {
 // ---- debate: an open conversation between AIs --------------------------------------------------
 // No sides, no styles, no judge: each AI takes the position it actually finds convincing, may change it,
 // decides itself when to push and when to give ground, and says when the topic has run its course.
-// Safety cap of 10 turns per run (usage); /debate continue goes on; esc pauses; m = speak up after this turn.
+// Safety cap of 10 turns per run (usage); /debate continue goes on; esc pauses; typing + enter steps in at the next turn.
 const DEBATE_CAP = 10;
 const DONE_RX = /\[done\]\s*$/i;
 
@@ -262,13 +262,12 @@ async function debate(arg) {
   S.add({ kind: 'debate', action: 'start', topic, speakers: pair });
   S.saveMeta();
   console.log(`\n  ${bold('debate')} ${dim('·')} ${topic}`);
-  console.log(`  ${pair.map(tag).join(dim(' and '))} ${dim('· they pick their own positions · m speaks up · esc pauses')}`);
+  console.log(`  ${pair.map(tag).join(dim(' and '))} ${dim('· they pick their own positions · type to step in · esc pauses')}`);
   await runDebate();
 }
 
 async function runDebate() {
   const d = S.meta.debate;
-  let speakUp = false;
   while (d.budget > 0 && !d.over) {
     const me = d.speakers.find(s => s.key === d.next);
     const other = d.speakers.find(s => s.key !== d.next);
@@ -277,10 +276,7 @@ async function runDebate() {
     let prompt;
     if (!me.sessionId) prompt = debateIntro(me.ai, d) + mod + (d.last ? `${other.ai === me.ai ? 'They' : meta(other.ai).name} opened with:\n"${d.last}"${lastWord}\n\nYour turn.` : 'You open.');
     else prompt = `${mod}[${other.ai === me.ai ? 'the other you' : other.ai}]: ${d.last || ''}${lastWord}`;
-    const [res] = await runMany([{ ai: me.ai, prompt, sessionId: me.sessionId }], {
-      hint: speakUp ? 'your turn to speak after this' : 'm speaks up · esc pauses',
-      onKey: k => { if (k === 'm' && !speakUp) { speakUp = true; status.hint = 'your turn to speak after this'; return true; } },
-    });
+    const [res] = await runMany([{ ai: me.ai, prompt, sessionId: me.sessionId }], { hint: 'what you send, they hear next turn' });
     if (!res.r.ok) { console.log(dim('  debate paused · /debate continue [what you want to say] picks it up')); S.add({ kind: 'debate', action: 'pause' }); return; }
     me.sessionId = res.r.sessionId;
     d.moderator = null;
@@ -292,11 +288,11 @@ async function runDebate() {
     S.add({ kind: 'reply', ai: me.ai, text, mode: 'debate', turn: d.turn });
     S.saveMeta();
     printAnswer(me.ai, text, `turn ${d.turn}${done ? ' · thinks it has run its course' : ''}`);
-    if (speakUp) {
-      speakUp = false;
-      const remark = await ui.input({ labelFor: () => ({ text: 'you → both · enter = carry on', colors: d.speakers.map(s => meta(s.ai).color), plain: '  you' }), history });
-      if (remark === null) { S.add({ kind: 'debate', action: 'pause' }); console.log(dim('  debate paused.')); return; }
-      if (remark.trim()) { d.moderator = remark.trim(); d.doneBy = null; S.add({ kind: 'debate', action: 'moderator', text: d.moderator }); S.saveMeta(); }
+    const remark = ui.takeQueued();                              // you stepped in while they talked
+    if (remark && remark.trim()) {
+      if (/^[/@]/.test(remark.trim()) && !/^\/debate\b/.test(remark.trim())) { ui.requeue(remark); console.log(dim('  pausing the debate for your message · /debate continue goes on')); S.add({ kind: 'debate', action: 'pause' }); return; }
+      d.moderator = remark.trim(); d.doneBy = null; S.add({ kind: 'debate', action: 'moderator', text: d.moderator }); S.saveMeta();
+      console.log(dim('  you stepped in · they hear it next turn'));
     }
   }
   if (d.over) { console.log(dim(`\n  they ended it after ${d.turn} turns`)); await recap(); console.log(dim('  /debate continue [something to add] reopens it · or ask @all')); }
