@@ -102,7 +102,7 @@ An AI whose CLI isn't installed shows as "not installed" in the picker. You only
 ## Tests
 
 ```
-node test/input.test.cjs     # and render, picker, footer, guard, drums
+for %f in (test*.test.cjs) do node %f     # cmd; each prints ok
 ```
 
 ## Requirements
