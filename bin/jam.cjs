@@ -35,7 +35,7 @@ let audioStop = null;
 let audioDevice = DEFAULT_DEVICE;
 const PRESETS = ['calm', 'aurora', 'bloom', 'ripple', 'crt', 'matrix', 'tunnel', 'plasma', 'warp', 'fractal', 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring'];   // glow looks; index = shader preset id
 status.preset = Math.max(0, PRESETS.indexOf(prefs.get().vibePreset));
-ui.setCommandHints({ '/vibe': [...PRESETS, 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': Object.keys(AIS), '/quit': [] });
+ui.setCommandHints({ '/vibe': [...PRESETS, 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/quit': [] });
 let S; // Session
 const meta = ai => AIS[ai];
 const tag = ai => rgb(meta(ai).color, meta(ai).label);
@@ -49,6 +49,7 @@ function parseColor(s) {
   return m ? m.slice(1).map(n => Math.min(255, +n)) : null;
 }
 for (const [k, c] of Object.entries(prefs.get().colors || {})) if (AIS[k] && Array.isArray(c)) AIS[k].color = c;
+if (Array.isArray((prefs.get().colors || {}).user)) ui.setUserColor(prefs.get().colors.user);
 
 // Which model answers: last one an AI reported in this jam, else its CLI config.
 function modelOf(ai) { return prettyModel((S && S.meta.models && S.meta.models[ai]) || configModel(ai)); }
@@ -641,10 +642,10 @@ async function handle(line) {
       case '/propose': await propose(); return true;
       case '/color': {
         const [who, ...val] = rest; const v = val.join(' ');
-        if (!who || !AIS[who]) { console.log(dim('  /color <claude|codex|gemini> <#rrggbb | r,g,b | reset>')); return true; }
-        const c = v === 'reset' ? DEFAULT_COLORS[who] : parseColor(v);
+        if (!who || (!AIS[who] && who !== 'user')) { console.log(dim('  /color <user|claude|codex|gemini> <#rrggbb | r,g,b | reset>')); return true; }
+        const c = v === 'reset' ? (who === 'user' ? [170, 150, 255] : DEFAULT_COLORS[who]) : parseColor(v);
         if (!c) { console.log(dim('  colour like #e8e8e8 or 232,232,232')); return true; }
-        AIS[who].color = c;
+        if (who === 'user') ui.setUserColor(c); else AIS[who].color = c;
         const colors = { ...(prefs.get().colors || {}) };
         if (v === 'reset') delete colors[who]; else colors[who] = c;
         prefs.set({ colors });
