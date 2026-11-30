@@ -26,7 +26,9 @@ float presetOf(float3 c) { return (float)((uint)round(c.g * 255.0) >> 4); }
 bool isData(float3 c) { return isTag(c.g) && c.b > 239.5 / 255.0 && c.b < 251.5 / 255.0; }
 bool isMarker(float3 c) { return isTag(c.g) && abs(c.b - 238.0 / 255.0) < TOL; }
 bool isOff(float3 c) { return isTag(c.g) && abs(c.b - 237.0 / 255.0) < TOL; }
-bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c); }
+bool isCount(float3 c) { return isTag(c.g) && abs(c.b - 253.0 / 255.0) < TOL; }   // first cell: R = kick counter
+bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c); }
+float3 hue(float x) { return saturate(abs(frac(x + float3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0); }
 float kickOf(float3 c) { return saturate((c.b * 255.0 - 240.0) / 11.0); }
 
 // warm (bass) -> rose -> violet -> teal (highs)
@@ -241,15 +243,23 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       glow += (lerp(oc, 1.0, 0.4 * focus) * core * lerp(0.6, 1.3, focus) + oc * halo * 0.35) * fade * (0.25 + 1.0 * l);
     }
   } else if (preset == 3.0) {
-    // ---- ripple: every kick sends a ring out from the bottom centre (the kick envelope decays = the ring grows) -
-    float2 d = float2((tex.x - 0.5) * aspect, h + 0.05);
+    // ---- ripple: every kick sends a ring out from the bottom (the kick envelope decays = the ring grows). jam
+    // counts the kicks in the data row's first cell, so each hit gets its own colour (golden-ratio steps round the
+    // colour wheel: neighbours always differ) and its own starting point along the bottom edge.
+    float3 cc = shaderTexture.SampleLevel(samplerState, float2(0.5 * px.x, rowY), 0).rgb;
+    float hit = isCount(cc) ? round(cc.r * 255.0) : 0.0;
+    float3 rc = lerp(hue(frac(hit * 0.618034 + 0.05)), 1.0, 0.15);         // this hit's colour
+    float3 pc = lerp(hue(frac((hit - 1.0) * 0.618034 + 0.05)), 1.0, 0.15); // the previous hit's, for the echo
+    float ox = 0.5 + 0.3 * (hash(float2(hit, 2.7)) - 0.5) * 2.0;
+    float2 d = float2((tex.x - ox) * aspect, h + 0.05);
     float dist = length(d);
     float radius = (1.0 - kick) * 1.6 * aspect * 0.5 + 0.05;
     float ring = exp(-pow((dist - radius) / (0.035 + 0.05 * (1.0 - kick)), 2.0)) * kick;
-    float ring2 = exp(-pow((dist - radius * 0.6) / 0.05, 2.0)) * kick * kick * 0.5;
+    float inner = exp(-pow((dist - radius * 0.6) / 0.05, 2.0)) * kick * kick * 0.5;
+    float fill = exp(-dist / max(radius, 0.05) * 3.0) * kick * kick * 0.25;   // soft flash inside the ring
     float base = lvl * exp(-h / (0.05 + 0.25 * lvl)) * (0.8 + 0.4 * cloud);   // low, calm spectrum underneath
-    glow = palette(0.15 + 0.6 * saturate(dist / aspect)) * (ring + ring2) * 1.4 + palette(tex.x + drift) * base;
-    glow += palette(0.08) * bass * bass * exp(-h / 0.12) * 0.5;
+    glow = rc * (ring * 1.5 + fill) + pc * inner * 0.8 + palette(tex.x + drift) * base;
+    glow += lerp(palette(0.08), rc, 0.5) * bass * bass * exp(-h / 0.12) * 0.5;
   }
   if (preset >= 1.0) {
     glow *= STRENGTH * mask;
