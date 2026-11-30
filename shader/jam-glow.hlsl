@@ -415,6 +415,19 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       cl += isData(s) ? s.r : 0.3;
     }
     cl /= 3.0;
+    // the parts of the music (same cells as bloom): kick, snare, hat ages in seconds, bass tone level
+    float mK = 9.0, mS = 9.0, mH = 9.0, mT = bass;
+    if (kind == 1.0 && cw0 > 0.0) {
+      float3 c1 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 1.5 * px.x, rowY), 0).rgb;
+      float3 c6 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 6.5 * px.x, rowY), 0).rgb;
+      float3 c7 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 7.5 * px.x, rowY), 0).rgb;
+      float3 c8 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 8.5 * px.x, rowY), 0).rgb;
+      if (isAge(c1)) mK = c1.r * 255.0 * 0.008;
+      if (isSig(c6)) mS = c6.r * 255.0 * 0.008;
+      if (isSig(c7)) mH = c7.r * 255.0 * 0.008;
+      if (isSig(c8)) mT = c8.r;
+    }
+    float qK = exp(-mK * 6.0), qS = exp(-mS * 7.0), qH = exp(-mH * 12.0);
     // Movement never depends on the music (that made it look random): every column falls at its own constant
     // speed, one whole cell at a time like text in a terminal, and shows real little glyphs (digits and
     // katakana-like shapes, 3x5). The music only changes brightness: a column's band lights its trail, kicks
@@ -428,7 +441,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float span = rows * 1.6;
       float head = floor(frac(Time * speed / span + seed * 5.3 + layer * 0.5) * span - rows * 0.3);
       float dy = head - cell.y;                                  // >= 0: the head already passed this cell
-      float tail = 8.0 + 10.0 * seed;
+      float tail = (8.0 + 10.0 * seed) * (0.8 + 0.5 * mT);          // the bass line stretches the trails (brightness only)
       if (dy < 0.0 || dy > tail) continue;
       float b = pow(saturate(1.0 - dy / tail), 1.6);
       float swap = floor(Time * (0.5 + 1.5 * hash(cell + 1.7)));     // a glyph changes now and then
@@ -448,9 +461,11 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       }
       float isHead = dy < 1.0 ? 1.0 : 0.0;
       float3 g = lerp(float3(0.10, 0.95, 0.35), float3(0.80, 1.00, 0.85), isHead);
-      m += g * bit * b * (0.35 + 1.0 * cl) * (1.0 + isHead * (0.5 + 1.5 * kick));
+      float spark = qH * step(0.85, hash(cell + floor(Time * 24.0) * 0.37));         // hat: a few trail glyphs sparkle
+      g = lerp(g, float3(0.75, 1.0, 0.85), 0.35 * qS + 0.6 * spark);                // snare: the rain flashes pale for a beat
+      m += g * bit * b * (0.35 + 1.0 * cl) * (1.0 + 0.5 * qS + 1.5 * spark) * (1.0 + isHead * (0.5 + 2.0 * qK));   // kick: heads flare
     }
-    m += float3(0.0, 0.10, 0.04) * bass * bass * exp(-h / 0.2);  // faint green floor glow
+    m += float3(0.0, 0.10, 0.04) * mT * mT * exp(-h / 0.2);  // faint green floor glow
     col.rgb += m * STRENGTH * mask;
     return col;
   }
