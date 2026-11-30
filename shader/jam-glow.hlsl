@@ -229,9 +229,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       l /= 3.0;
       float r = (0.010 + 0.016 * l) / zz * (1.0 + 0.3 * kick);
       float2 dv = uv - p;
-      float2 rd = length(p) > 1e-4 ? normalize(p) : float2(1, 0);   // motion blur: stretch along the flight path
+      float2 rd = length(p) > 1e-4 ? normalize(p) : float2(1, 0);   // round orbs (a motion-blur stretch looked like ellipses)
       float along = dot(dv, rd), across = dot(dv, float2(-rd.y, rd.x));
-      along /= 1.0 + 2.5 * (1.0 - z) * (1.0 - z);
       float dd = (along * along + across * across) / (r * r);
       if (dd > 60.0) continue;
       float fade = smoothstep(1.0, 0.8, z) * smoothstep(0.0, 0.15, z);   // fade in far away, out as it passes
