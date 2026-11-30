@@ -286,7 +286,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       trails = 1.0;
       float f = fbm(cv * 1.5 + T * 0.02) * 5.0 + r * 2.0 - T * 0.15;
       float band = smoothstep(0.32, 0.5, abs(frac(f) - 0.5));
-      bgv = hue(frac(f * 0.25)) * (0.08 + 0.45 * band) * 0.5;
+      bgv = 0.0;                                                    // text only: no background art
       tint = hue(frac(ux * 0.02 - T * 0.1));
       // audio: the contour lines themselves multiply the text they cross with their colour, faintly all the time
       // and flaring on every kick (age of the last kick from the data row: a smooth 60 Hz decay)
@@ -298,7 +298,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float cline = smoothstep(0.38, 0.5, abs(frac(f) - 0.5));       // the slim contour lines
       hitC = hue(frac(f * 0.25));
       hitL = cline * (0.3 + 1.4 * flash);
-      bgv += hitC * cline * flash * 0.5;
+      
     } else if (preset == 15.0) {
       // ayahuasca: lines slide like a serpent; glowing vines with scales coil behind a faint woven pattern
       su.x -= 0.5 * sin(uy * 0.55 - T * 1.1 + sin(ux * 0.04 + T * 0.3));
