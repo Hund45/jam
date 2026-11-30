@@ -816,29 +816,46 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     glow = wpal(t * 0.03 + Time * 0.02) * (acc * 0.03 + edge * 0.5);
   }
   if (preset == 21.0) {
-    // eq: a classic LED spectrum meter. 32 bars of 16 square segments, green at the bottom through yellow to red at
-    // the top; unlit segments stay faintly visible; the top lit segment of each bar burns a little brighter.
+    // eq: a glowing LED spectrum meter across the whole screen. 32 bars of 24 rounded LEDs, green at the bottom
+    // through yellow to red at the top. A lit LED has a hot, whitish centre and a soft glow that spills into the
+    // gaps and onto its neighbours (so each pixel adds up the 3x3 LEDs around it); unlit LEDs are faint dark glass.
     const float NB = 32.0, NS = 24.0;
-    float x0 = 0.005, x1 = 0.995, yb = 0.995, yt = 0.005;        // the whole screen, subtle (y down)
-    if (tex.x > x0 && tex.x < x1 && tex.y > yt && tex.y < yb) {
-      float bx = (tex.x - x0) / (x1 - x0) * NB, sy = (yb - tex.y) / (yb - yt) * NS;
-      float bj = floor(bx), sj = floor(sy), fbx = frac(bx), fsy = frac(sy);
-      float gpx = 2.0 * max(Scale, 1.0);                          // 2 px dark gaps between segments
-      float gx = gpx / ((x1 - x0) * Resolution.x / NB), gy = gpx / ((yb - yt) * Resolution.y / NS);
-      float inside = step(gx, fbx) * step(fbx, 1.0 - gx) * step(gy, fsy) * step(fsy, 1.0 - gy);
+    float sc = max(Scale, 1.0);
+    float2 cellPx = Resolution / float2(NB, NS);
+    float bj = floor(pos.x / cellPx.x), sjD = floor(pos.y / cellPx.y);   // this pixel's LED (row counted from the top)
+    float3 acc = 0.0;
+    [loop] for (int db = -1; db <= 1; db++) {
+      float bb = bj + db;
+      if (bb < 0.0 || bb >= NB) continue;
       float lv = 0.0;
       [loop] for (int k5 = -1; k5 <= 1; k5++) {
-        float3 sm = shaderTexture.SampleLevel(samplerState, float2(saturate((bj + 0.5) / NB + k5 * 0.008), rowY), 0).rgb;
-        lv += isData(sm) ? sm.r : 0.25 + 0.1 * sin(Time * 0.7 + bj * 0.5);
+        float3 sm = shaderTexture.SampleLevel(samplerState, float2(saturate((bb + 0.5) / NB + k5 * 0.008), rowY), 0).rgb;
+        lv += isData(sm) ? sm.r : 0.25 + 0.1 * sin(Time * 0.7 + bb * 0.5);
       }
       lv = saturate(lv / 3.0) * NS;
-      float lit = step(sj + 0.5, lv);
-      float top = lit * step(lv, sj + 1.5);
-      float hg = sj / (NS - 1.0);
-      float3 c = hg < 0.55 ? lerp(float3(0.10, 0.85, 0.12), float3(0.95, 0.80, 0.10), hg / 0.55)
-                           : lerp(float3(0.95, 0.80, 0.10), float3(1.00, 0.15, 0.05), (hg - 0.55) / 0.45);
-      glow = c * inside * (lit * (1.0 + 0.5 * top + 0.3 * kick) + (1.0 - lit) * 0.05) * 0.7;
+      [loop] for (int ds = -1; ds <= 1; ds++) {
+        float sD = sjD + ds;
+        if (sD < 0.0 || sD >= NS) continue;
+        float sj = NS - 1.0 - sD;                                   // 0 = bottom LED
+        float lit = step(sj + 0.5, lv);
+        float top = lit * step(lv, sj + 1.5);
+        float hg = sj / (NS - 1.0);
+        float3 c = hg < 0.55 ? lerp(float3(0.10, 0.90, 0.15), float3(1.00, 0.80, 0.10), hg / 0.55)
+                             : lerp(float3(1.00, 0.80, 0.10), float3(1.00, 0.12, 0.05), (hg - 0.55) / 0.45);
+        float2 ctr = (float2(bb, sD) + 0.5) * cellPx;
+        float2 hs = cellPx * 0.5 - 2.5 * sc;                        // 5 px gaps
+        float rad = 4.0 * sc;                                       // rounded corners
+        float2 qd = abs(pos.xy - ctr) - (hs - rad);
+        float sd = length(max(qd, 0.0)) + min(max(qd.x, qd.y), 0.0) - rad;   // px, < 0 inside the LED
+        float body = 1.0 - smoothstep(-0.8, 0.8, sd);
+        float inner = saturate(-sd / max(min(hs.x, hs.y), 1.0));    // 0 at the edge .. 1 in the middle
+        float spill = exp(-max(sd, 0.0) / (5.0 * sc)) * 0.30 + exp(-max(sd, 0.0) / (16.0 * sc)) * 0.10;
+        float e = lit * (1.0 + 0.6 * top + 0.3 * kick);
+        acc += e * (c * (body * (0.5 + 0.5 * inner) + spill) + float3(1.0, 1.0, 1.0) * body * inner * inner * 0.3);
+        if (db == 0 && ds == 0) acc += (1.0 - lit) * body * c * 0.05;
+      }
     }
+    glow = acc * 0.7;
   }
   if (preset >= 1.0) {
     glow *= STRENGTH * mask;
