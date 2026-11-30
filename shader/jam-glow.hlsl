@@ -227,6 +227,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float2 su = float2(ux, uy);                                     // where this pixel's content comes from
     float2 poff = 0.0;                                              // extra offset in screen units
     float zoomS = 1.0, split = 0.0, trails = 0.0, bounceL = 0.0;
+    float hitL = 0.0; float3 hitC = 0.0;                            // acid: music hits that light up the text
     float3 tint = 0.0, bgv = wpal(tex.x * 0.6 + T * 0.02) * exp(-h / 0.22) * 0.35 + palette(0.6) * 0.03;
     if (preset == 16.0) {
       // wave: each line sways a moment after the one above it; letters ride a soft sine along the line
@@ -287,6 +288,23 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float band = smoothstep(0.32, 0.5, abs(frac(f) - 0.5));
       bgv = hue(frac(f * 0.25)) * (0.08 + 0.45 * band) * 0.5;
       tint = hue(frac(ux * 0.02 - T * 0.1));
+      // audio: every kick sends a pulse out from the centre along the contour lines (the last 4 kicks, from the
+      // data row's age cells). The lines it crosses flare, and the text under it is lit in the line's colour.
+      if (kind == 1.0 && cw0 > 0.0) {
+        float fk = r + (fbm(cv * 1.5 + T * 0.02) - 0.5) * 0.35;     // distance, bent along the contours
+        float3 hc = hue(frac(f * 0.25));
+        [loop] for (int kq = 0; kq < 4; kq++) {
+          float xq = kq < 2 ? kq + 1.5 : kq + 2.5;                    // cells 1, 2, 4, 5
+          float3 ac = shaderTexture.SampleLevel(samplerState, float2(cw0 * xq * px.x, rowY), 0).rgb;
+          if (!isAge(ac)) continue;
+          float age = ac.r * 255.0 * 0.008;
+          if (age > 2.5) continue;
+          float d = fk - (0.05 + age * 0.75);
+          hitL += exp(-d * d / 0.004) * exp(-age * 1.1) * (1.0 - exp(-age * 30.0));
+        }
+        hitC = hc;
+        bgv += hc * (0.25 + 0.75 * band) * saturate(hitL) * 0.9;
+      }
     } else if (preset == 15.0) {
       // ayahuasca: lines slide like a serpent; glowing vines with scales coil behind a faint woven pattern
       su.x -= 0.5 * sin(uy * 0.55 - T * 1.1 + sin(ux * 0.04 + T * 0.3));
@@ -356,6 +374,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float3 ink = max(col.rgb - own, 0.0);
     float textAmt = saturate(length(ink) * 2.5);
     col.rgb += (tint - 0.35 * dot(tint, 0.333)) * textAmt * dot(ink, float3(0.3, 0.5, 0.2)) * (trip ? 0.8 : 0.6) * max(w, 0.3);
+    // a hit passing over letters lights them in its colour: multiplied by the colour and boosted
+    if (hitL > 0.0) col.rgb = lerp(col.rgb, saturate(col.rgb * (0.4 + hitC * 1.9) + hitC * 0.12), saturate(hitL) * textAmt * max(w, 0.3));
     float3 g3 = bgv * STRENGTH * m3 * (trip ? lerp(0.35, 1.0, w) : 1.0);
     g3 += (hash(pos.xy + frac(Time) * 61.0) - 0.5) / 255.0 * step(0.002, dot(g3, 1.0));
     col.rgb += g3;
