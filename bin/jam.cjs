@@ -32,6 +32,8 @@ const status = new Status();
 const history = [];
 let audioStop = null;
 let audioDevice = DEFAULT_DEVICE;
+const PRESETS = ['calm', 'aurora', 'bloom', 'ripple', 'crt'];   // glow looks; index = shader preset id
+status.preset = Math.max(0, PRESETS.indexOf(prefs.get().vibePreset));
 let S; // Session
 const meta = ai => AIS[ai];
 const tag = ai => rgb(meta(ai).color, meta(ai).label);
@@ -129,6 +131,7 @@ In the conversation:
   /brief                  show the brief · /tokens token use per AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to computer audio in the equalizer row (default: ${DEFAULT_DEVICE})
+  /vibe calm|aurora|bloom|ripple|crt   pick the glow's look · /vibe next cycles (saved)
   esc                     stop the AIs that are working`;
 }
 
@@ -178,7 +181,7 @@ function packetFor(ai, mode) {
 function markerLine(kind = 'on') {
   if (!(status.vibe && status.glow !== 'off') && kind === 'on') return '';
   const w = Math.max(10, (process.stdout.columns || 80) - 1);
-  return `\x1b[48;2;0;3;${kind === 'off' ? 237 : 238}m${' '.repeat(w)}\x1b[0m`;
+  return `\x1b[48;2;0;${3 + 16 * (status.preset || 0)};${kind === 'off' ? 237 : 238}m${' '.repeat(w)}\x1b[0m`;
 }
 
 // Windows Terminal OSC 11 changes its default background and repaints the whole shader surface.
@@ -559,7 +562,14 @@ async function handle(line) {
       case '/vibe': {
         let args = arg;
         let mode = '';
-        const first = /^\S+/.exec(args)?.[0]?.toLowerCase() || '';
+        let first = /^\S+/.exec(args)?.[0]?.toLowerCase() || '';
+        if (PRESETS.includes(first) || first === 'next') {          // /vibe aurora · /vibe next: switch the glow's look
+          status.preset = first === 'next' ? (status.preset + 1) % PRESETS.length : PRESETS.indexOf(first);
+          prefs.set({ vibePreset: PRESETS[status.preset] });
+          status.log(dim(`  vibe preset: ${PRESETS[status.preset]}${glowActive() ? '' : ' (shows in the jam tab with the shader)'}`));
+          if (audioStop) return true;                                // already on: the next data row carries it
+          args = args.slice(first.length).trim(); first = /^\S+/.exec(args)?.[0]?.toLowerCase() || ''; mode = 'on';
+        }
         const selectingDevice = first === 'device';
         if (first === 'on' || first === 'off') { mode = first; args = args.slice(first.length).trim(); }
         else if (selectingDevice) args = args.slice(first.length).trim();

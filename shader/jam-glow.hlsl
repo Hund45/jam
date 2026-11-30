@@ -19,9 +19,12 @@ cbuffer PixelShaderSettings {
 #define TOL      (2.5 / 255.0)
 #define STRENGTH 0.40            // overall glow: calm by default
 
-bool isData(float3 c) { return abs(c.g - 3.0 / 255.0) < TOL && c.b > 239.5 / 255.0 && c.b < 251.5 / 255.0; }
-bool isMarker(float3 c) { return abs(c.g - 3.0 / 255.0) < TOL && abs(c.b - 238.0 / 255.0) < TOL; }
-bool isOff(float3 c) { return abs(c.g - 3.0 / 255.0) < TOL && abs(c.b - 237.0 / 255.0) < TOL; }
+// G = 3 + 16 * preset (0 calm, 1 aurora, 2 bloom, 3 ripple, 4 crt): jam's cells always have G & 15 == 3.
+bool isTag(float c) { uint g = (uint)round(c * 255.0); return (g & 15u) == 3u && g < 80u; }
+float presetOf(float3 c) { return (float)((uint)round(c.g * 255.0) >> 4); }
+bool isData(float3 c) { return isTag(c.g) && c.b > 239.5 / 255.0 && c.b < 251.5 / 255.0; }
+bool isMarker(float3 c) { return isTag(c.g) && abs(c.b - 238.0 / 255.0) < TOL; }
+bool isOff(float3 c) { return isTag(c.g) && abs(c.b - 237.0 / 255.0) < TOL; }
 bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c); }
 float kickOf(float3 c) { return saturate((c.b * 255.0 - 240.0) / 11.0); }
 
@@ -90,14 +93,81 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   }
   float4 raw = shaderTexture.Sample(samplerState, tex);
   bool self = isAny(raw.rgb);
+  float preset = presetOf(shaderTexture.SampleLevel(samplerState, float2(0.5, rowY), 0).rgb);
+  bool amb = kind == 2.0;
 
   // Soft mask: 1 on pure background, fading to 0 on text and UI; anti-aliased glyph edges get a partial glow
   // instead of a dark rim.
   float mask = self ? 1.0 : 1.0 - smoothstep(0.015, 0.22, distance(col.rgb, bgc));
+  float h = 1.0 - tex.y;                             // 0 at the bottom edge, 1 at the top
+  float aspect = Resolution.x / Resolution.y;
+
+  // ---- crt: scanlines + a soft halo around the text, breathing faintly with the bass -------------------------
+  if (preset == 4.0) {
+    float3 halo = 0.0;
+    [unroll] for (int j = 0; j < 8; j++) {
+      float a = j * 0.785398;
+      float2 o = float2(cos(a), sin(a)) * px * (2.5 + 1.5 * bass);
+      float3 s = shaderTexture.SampleLevel(samplerState, tex + o, 0).rgb;
+      halo += isAny(s) ? 0.0 : max(s - bgc, 0.0);
+    }
+    col.rgb += halo / 8.0 * (0.35 + 0.35 * bass + 0.3 * kick);
+    float scan = 0.5 + 0.5 * sin(pos.y * 3.14159 / max(Scale, 1.0) * 1.0);
+    float bars = 0.012 * (0.5 + bass) * exp(-h / 0.6);
+    col.rgb += palette(0.55 + 0.15 * sin(Time * 0.1)) * bars * mask;
+    col.rgb *= 0.93 + 0.07 * scan;
+    float2 v = tex - 0.5;
+    col.rgb *= 1.0 - 0.35 * dot(v, v);              // vignette
+    return col;
+  }
   if (mask <= 0.0) return col;
 
-  float h = 1.0 - tex.y;                             // 0 at the bottom edge, 1 at the top
   float cloud = fbm(float2(tex.x * 2.2 - Time * 0.03, h * 3.0 - Time * 0.05));   // slow nebula texture
+  float3 glow = 0.0;
+
+  if (preset == 1.0) {
+    // ---- aurora: green/violet curtains hanging in the upper half, swaying with the mids, brighter with bass ----
+    float sway = fbm(float2(tex.x * 1.6 + Time * 0.04, Time * 0.03)) - 0.5;
+    float band = 0.62 + 0.18 * sway + 0.06 * sin(tex.x * 7.0 + Time * 0.3);
+    float fold = 0.5 + 0.5 * sin(tex.x * 38.0 + 6.0 * fbm(float2(tex.x * 4.0, Time * 0.08)));
+    float curtain = exp(-pow((h - band) / (0.10 + 0.12 * lvl), 2.0)) * (0.35 + 0.65 * fold);
+    float rays = exp(-max(h - band, 0.0) * 6.0) * step(band, h) * fold * 0.5;   // rays fading upward
+    float3 ac = lerp(float3(0.20, 0.95, 0.55), float3(0.55, 0.35, 1.00), saturate(h * 1.3 - 0.35 + 0.3 * sway));
+    glow = ac * (curtain + rays) * (0.35 + 0.9 * lvl + 0.5 * bass) * (1.0 + 0.4 * kick);
+    glow += float3(0.10, 0.35, 0.30) * bass * bass * exp(-h / 0.15) * 0.6;   // faint ground light
+  } else if (preset == 2.0) {
+    // ---- bloom: soft round lights, one per region of the spectrum, swelling with their band and on kicks -------
+    [unroll] for (int k2 = 0; k2 < 6; k2++) {
+      float fx = (k2 + 0.5) / 6.0;
+      float2 c = float2(fx + 0.06 * sin(Time * 0.11 + k2 * 2.1), 0.25 + 0.4 * (0.5 + 0.5 * sin(Time * 0.07 + k2 * 1.7)));
+      float l = 0.0;
+      [unroll] for (int k3 = -2; k3 <= 2; k3++) {
+        float3 s = shaderTexture.SampleLevel(samplerState, float2(saturate(fx + k3 * 0.02), rowY), 0).rgb;
+        l += isData(s) ? s.r : 0.35;
+      }
+      l /= 5.0;
+      float r = 0.07 + 0.14 * l + 0.05 * kick;
+      float2 d = float2((tex.x - c.x) * aspect, h - c.y);
+      glow += palette(fx) * exp(-dot(d, d) / (r * r)) * (0.25 + 1.1 * l);
+    }
+    glow *= 0.8 + 0.4 * cloud;
+  } else if (preset == 3.0) {
+    // ---- ripple: every kick sends a ring out from the bottom centre (the kick envelope decays = the ring grows) -
+    float2 d = float2((tex.x - 0.5) * aspect, h + 0.05);
+    float dist = length(d);
+    float radius = (1.0 - kick) * 1.6 * aspect * 0.5 + 0.05;
+    float ring = exp(-pow((dist - radius) / (0.035 + 0.05 * (1.0 - kick)), 2.0)) * kick;
+    float ring2 = exp(-pow((dist - radius * 0.6) / 0.05, 2.0)) * kick * kick * 0.5;
+    float base = lvl * exp(-h / (0.05 + 0.25 * lvl)) * (0.8 + 0.4 * cloud);   // low, calm spectrum underneath
+    glow = palette(0.15 + 0.6 * saturate(dist / aspect)) * (ring + ring2) * 1.4 + palette(tex.x + drift) * base;
+    glow += palette(0.08) * bass * bass * exp(-h / 0.12) * 0.5;
+  }
+  if (preset >= 1.0) {
+    glow *= STRENGTH * mask;
+    glow += (hash(pos.xy + frac(Time) * 61.0) - 0.5) / 255.0 * step(0.002, dot(glow, 1.0));
+    col.rgb += glow;
+    return col;
+  }
 
   // 1. Bass: one wide warm field breathing up from the whole bottom edge, softly clouded.
   float bassGlow = bass * bass * exp(-h / (0.08 + 0.35 * bass)) * (0.75 + 0.5 * cloud);
@@ -109,7 +179,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   // 4. Kick: a soft bloom that lifts the whole glow for a moment.
   float bloom = 1.0 + 0.6 * kick;
 
-  float3 glow = (palette(0.08) * bassGlow * 0.8 + palette(tex.x + drift) * (colGlow + shimmer)) * bloom;
+  glow = (palette(0.08) * bassGlow * 0.8 + palette(tex.x + drift) * (colGlow + shimmer)) * bloom;
   glow += palette(0.5) * kick * 0.05 * exp(-h / 0.5);  // faint whole-screen lift on kicks
   glow *= STRENGTH * mask;
   glow += (hash(pos.xy + frac(Time) * 61.0) - 0.5) / 255.0 * step(0.002, dot(glow, 1.0));   // dither
