@@ -427,12 +427,16 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float3 a2 = shaderTexture.SampleLevel(samplerState, float2((cw * 2.5) * px.x, rowY), 0).rgb;
     bool ages = cw > 0.0 && isAge(a1);
     float age1 = ages ? a1.r * 255.0 * 0.008 : 9.0, age2 = ages ? a2.r * 255.0 * 0.008 : 9.0;
+    // 3rd and 4th last kicks (cells 4 and 5; older jam builds do not send them)
+    float3 a3 = shaderTexture.SampleLevel(samplerState, float2((cw * 4.5) * px.x, rowY), 0).rgb;
+    float3 a4 = shaderTexture.SampleLevel(samplerState, float2((cw * 5.5) * px.x, rowY), 0).rgb;
+    float age3 = ages && isAge(a3) ? a3.r * 255.0 * 0.008 : 9.0, age4 = ages && isAge(a4) ? a4.r * 255.0 * 0.008 : 9.0;
     float2 dv = float2((tex.x - 0.5) * aspect, h - 0.5);
     float2 radial = length(dv) > 1e-4 ? normalize(dv) : float2(0, 0);
     float3 light = 0.0, tint = 0.0;
     float push = 0.0;                                            // shockwave displacement (screen units)
-    [loop] for (int rr = 0; rr < 2; rr++) {
-      float age = rr == 0 ? age1 : age2, hh = hit - rr;
+    [loop] for (int rr = 0; rr < 4; rr++) {
+      float age = rr == 0 ? age1 : rr == 1 ? age2 : rr == 2 ? age3 : age4, hh = hit - rr;
       if (age > 2.0) continue;
       float3 rc = lerp(hue(frac(hh * 0.618034 + 0.05)), 1.0, 0.1);
       // Real 3D: the ring is a circle in a tilted plane 2 units in front of a perspective camera. Each pixel's
