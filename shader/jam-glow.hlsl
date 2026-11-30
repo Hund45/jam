@@ -24,8 +24,8 @@ cbuffer PixelShaderSettings {
 bool isTag(float c) { uint g = (uint)round(c * 255.0); return (g & 15u) == 3u; }
 float presetOf(float3 c) { return (float)((uint)round(c.g * 255.0) >> 4); }
 bool isData(float3 c) { return isTag(c.g) && c.b > 239.5 / 255.0 && c.b < 251.5 / 255.0; }
-bool isMarker(float3 c) { return isTag(c.g) && abs(c.b - 238.0 / 255.0) < TOL; }
-bool isOff(float3 c) { return isTag(c.g) && abs(c.b - 237.0 / 255.0) < TOL; }
+bool isMarker(float3 c) { return isTag(c.g) && abs(c.b - 238.0 / 255.0) < 0.6 / 255.0; }   // exact: 237 (off) must not pass as 238
+bool isOff(float3 c) { return isTag(c.g) && abs(c.b - 237.0 / 255.0) < 0.6 / 255.0; }
 bool isCount(float3 c) { return isTag(c.g) && abs(c.b - 253.0 / 255.0) < 0.6 / 255.0; }   // first cell: R = kick counter
 bool isAge(float3 c) { return isTag(c.g) && abs(c.b - 254.0 / 255.0) < 0.6 / 255.0; }     // next cells: kick ages
 bool isPresetCell(float3 c) { return isTag(c.g) && abs(c.b - 252.0 / 255.0) < 0.6 / 255.0; }   // R = full preset number
@@ -138,8 +138,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     if (y <= 0.0) break;
     float3 s = shaderTexture.SampleLevel(samplerState, float2(0.5, y), 0).rgb;
     if (isData(s)) { rowY = y; kind = 1.0; break; }
-    if (isMarker(s)) { rowY = y; kind = 2.0; break; }
     if (isOff(s)) { rowY = y; kind = 3.0; break; }
+    if (isMarker(s)) { rowY = y; kind = 2.0; break; }
   }
   if (kind == 0.0) return col;
   rowY = (floor(rowY / px.y) + 0.5) * px.y;          // a pixel centre: on the edge, colours blend and checks miss
