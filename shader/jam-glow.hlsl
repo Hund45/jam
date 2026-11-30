@@ -6,7 +6,8 @@
 // v3: reads Time, so Windows Terminal renders at the monitor refresh rate; soft text mask (no dark rims around
 // anti-aliased letters); dither against banding in the dark gradients.
 
-Texture2D shaderTexture;
+Texture2D shaderTexture : register(t0);
+Texture2D image : register(t1);          // experimental.pixelShaderImagePath: shader/matrix-glyphs.png (matrix preset)
 SamplerState samplerState;
 
 cbuffer PixelShaderSettings {
@@ -133,7 +134,10 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   if (preset == 5.0) {
     if (mask <= 0.0) return col;
     float sc = max(Scale, 1.0);
-    float2 cs = float2(10.0, 16.0) * sc;                        // glyph cell size in px
+    uint iw = 0, ih = 0;
+    image.GetDimensions(iw, ih);
+    bool atlas = iw >= 64u;                                     // the glyph image is configured
+    float2 cs = float2(13.0, 21.0) * sc;                        // glyph cell size in px
     float2 cell = floor(pos.xy / cs), inC = frac(pos.xy / cs);
     float rows = Resolution.y / cs.y;
     float cx = (cell.x + 0.5) * cs.x / Resolution.x;            // this column's place in the spectrum
@@ -159,13 +163,20 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float tail = 8.0 + 10.0 * seed;
       if (dy < 0.0 || dy > tail) continue;
       float b = pow(saturate(1.0 - dy / tail), 1.6);
-      float2 sub = floor(inC * float2(5.0, 7.0)) - 1.0;          // 3x5 glyph inside a 5x7 cell: 1 px margin
+      float swap = floor(Time * (0.5 + 1.5 * hash(cell + 1.7)));     // a glyph changes now and then
       float bit = 0.0;
-      if (sub.x >= 0.0 && sub.x < 3.0 && sub.y >= 0.0 && sub.y < 5.0) {
-        float swap = floor(Time * (0.5 + 1.5 * hash(cell + 1.7)));   // a glyph changes now and then
-        uint gi = (uint)(hash(cell * 1.31 + swap * 0.71 + layer) * 13.99);
-        uint bitIx = (uint)((4.0 - sub.y) * 3.0 + (2.0 - sub.x));
-        bit = (float)((GLYPHS[gi] >> bitIx) & 1u);
+      if (atlas) {                                                   // real font glyphs (shader/matrix-glyphs.png)
+        uint gi = (uint)(hash(cell * 1.31 + swap * 0.71 + layer) * 63.99);
+        float2 a = float2(gi % 8u, gi / 8u);
+        float2 auv = (a + float2(0.18 + inC.x * 0.64, 0.04 + inC.y * 0.92)) / 8.0;
+        bit = image.SampleLevel(samplerState, auv, 0).r;
+      } else {                                                       // fallback: built-in 3x5 glyphs
+        float2 sub = floor(inC * float2(5.0, 7.0)) - 1.0;
+        if (sub.x >= 0.0 && sub.x < 3.0 && sub.y >= 0.0 && sub.y < 5.0) {
+          uint gi = (uint)(hash(cell * 1.31 + swap * 0.71 + layer) * 13.99);
+          uint bitIx = (uint)((4.0 - sub.y) * 3.0 + (2.0 - sub.x));
+          bit = (float)((GLYPHS[gi] >> bitIx) & 1u);
+        }
       }
       float isHead = dy < 1.0 ? 1.0 : 0.0;
       float3 g = lerp(float3(0.10, 0.95, 0.35), float3(0.80, 1.00, 0.85), isHead);
@@ -204,7 +215,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float2 uv = float2((tex.x - 0.5) * aspect, 0.5 - tex.y);
     [loop] for (int k2 = 0; k2 < 22; k2++) {
       float sd = hash(float2(k2, 4.2));
-      float t = Time * 0.09 + sd;                                 // one trip ~11 s, all orbs out of phase
+      float t = Time * 0.22 + sd;                                 // one trip ~4.5 s, all orbs out of phase
       float cyc = floor(t), z = 1.0 - frac(t);                   // z: 1 = far, 0 = at the camera
       float zz = 0.06 + 1.4 * z;
       float2 lane = float2(hash(float2(k2, cyc + 0.5)) - 0.5, hash(float2(cyc + 3.3, k2)) - 0.5) * float2(1.6, 1.0);
@@ -218,7 +229,10 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       l /= 3.0;
       float r = (0.010 + 0.016 * l) / zz * (1.0 + 0.3 * kick);
       float2 dv = uv - p;
-      float dd = dot(dv, dv) / (r * r);
+      float2 rd = length(p) > 1e-4 ? normalize(p) : float2(1, 0);   // motion blur: stretch along the flight path
+      float along = dot(dv, rd), across = dot(dv, float2(-rd.y, rd.x));
+      along /= 1.0 + 2.5 * (1.0 - z) * (1.0 - z);
+      float dd = (along * along + across * across) / (r * r);
       if (dd > 60.0) continue;
       float fade = smoothstep(1.0, 0.8, z) * smoothstep(0.0, 0.15, z);   // fade in far away, out as it passes
       float focus = saturate(z * 2.0);                                     // near = out of focus: softer core
