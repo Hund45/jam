@@ -102,7 +102,7 @@ An AI whose CLI isn't installed shows as "not installed" in the picker. You only
 ## Tests
 
 ```
-for %f in (test*.test.cjs) do node %f     # cmd; each prints ok
+for %f in (test\*.test.cjs) do node %f     # in cmd; each test prints "ok"
 ```
 
 ## Requirements
