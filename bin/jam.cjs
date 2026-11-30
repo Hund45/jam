@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { grabClipboardImages } = require('../lib/clipimg.cjs');
+const { glowActive } = require('../lib/glow.cjs');
 const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel } = require('../lib/adapters.cjs');
 const { Session, prefs } = require('../lib/store.cjs');
 const ui = require('../lib/ui.cjs');
@@ -11,6 +12,7 @@ const { rgb, dim, bold, md, Status } = ui;
 const { startAudio, DEFAULT_DEVICE } = require('../lib/audio.cjs');
 
 const args = process.argv.slice(2);
+if (args.includes('--setup-glow')) { for (const l of require('../lib/glow.cjs').setupGlow()) console.log('  ' + l); process.exit(0); }
 if (args.includes('--plain')) ui.setPlain(true);
 if (args.includes('--debug-input')) process.env.JAM_DEBUG_INPUT = '1';
 if (args.includes('-h') || args.includes('--help')) { console.log(HELP()); process.exit(0); }
@@ -63,7 +65,7 @@ function addTokens(ai, u) {
 // A resumed Codex session re-sends its whole history (every file it read, every diff) on each turn, so a long jam
 // gets expensive fast (19k -> 81k input over 4 turns in a test). Once one turn passes FRESH_AFTER input tokens, the
 // next turn starts a fresh session; packetFor() then sends the brief + the recent conversation instead.
-const FRESH_AFTER = { codex: 60000 };
+const FRESH_AFTER = { codex: 200000 };   // 60k fired almost every turn (tool calls re-read context) -> no cache at all
 function maybeFresh(ai, u) {
   if (!u || !FRESH_AFTER[ai] || u.in < FRESH_AFTER[ai]) return;
   S.provider(ai).sessionId = null;
@@ -157,7 +159,7 @@ function packetFor(ai, mode) {
   const p = S.provider(ai);
   const rel = S.events.filter(e => e.seq > p.lastSeq && !(e.kind === 'reply' && e.ai === ai) && fmt(e));
   if (!p.sessionId) {
-    const recent = S.events.filter(e => fmt(e)).slice(-40);
+    const recent = S.events.filter(e => fmt(e)).slice(-15);          // fresh session: brief + the last 15 messages
     return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
   }
   return `${framing(ai, mode)}\n--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
@@ -489,13 +491,16 @@ async function handle(line) {
           if (audioStop) audioStop();
           audioStop = null;
           status.setVibeEnabled(false);
+          if (status.setGlow) status.setGlow(false);
           console.log(dim('  vibe off'));
           return true;
         }
         if (audioStop) audioStop();
         if (status.vibe) status.setVibeEnabled(false);
-        console.log(dim(`  vibe on · ${audioDevice}`));
+        const glow = glowActive();                                  // inside the Windows Terminal jam profile: shader glow
+        console.log(dim(`  vibe on · ${audioDevice}${glow ? ' · shader glow' : ' · meter (for the glow: jam --setup-glow, then open the jam tab)'}`));
         status.setVibeEnabled(true);
+        if (status.setGlow) status.setGlow(glow);
         audioStop = startAudio({
           device: audioDevice,
           onFrame: frame => status.setAudio(frame),
