@@ -29,7 +29,8 @@ bool isOff(float3 c) { return isTag(c.g) && abs(c.b - 237.0 / 255.0) < TOL; }
 bool isCount(float3 c) { return isTag(c.g) && abs(c.b - 253.0 / 255.0) < 0.6 / 255.0; }   // first cell: R = kick counter
 bool isAge(float3 c) { return isTag(c.g) && abs(c.b - 254.0 / 255.0) < 0.6 / 255.0; }     // next cells: kick ages
 bool isPresetCell(float3 c) { return isTag(c.g) && abs(c.b - 252.0 / 255.0) < 0.6 / 255.0; }   // R = full preset number
-bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c) || isAge(c) || isPresetCell(c); }
+bool isSig(float3 c) { return isTag(c.g) && c.b > 254.5 / 255.0; }   // cells 6-8: snare age, hat age, bass tone level
+bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c) || isAge(c) || isPresetCell(c) || isSig(c); }
 float3 hue(float x) { return saturate(abs(frac(x + float3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0); }
 float kickOf(float3 c) { return saturate((c.b * 255.0 - 240.0) / 11.0); }
 
@@ -576,6 +577,19 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float sline = step(0.9, ray) * smoothstep(0.0, 0.08, flow) * smoothstep(0.45, 0.1, flow) * smoothstep(0.04, 0.5, ru);
     glow += neon[(int)(ray * 47.0) % 5] * sline * 0.18;
     glow += float3(0.5, 0.3, 1.0) * exp(-ru * 7.0) * 0.25;           // glow at the vanishing point
+    // the parts of the music, from the data row: kick (cell 1), snare (6), hat (7) ages in seconds; bass tone (8)
+    float agK = 9.0, agS = 9.0, agH = 9.0, toneL = 0.3;
+    if (kind == 1.0 && cw0 > 0.0) {
+      float3 c1 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 1.5 * px.x, rowY), 0).rgb;
+      float3 c6 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 6.5 * px.x, rowY), 0).rgb;
+      float3 c7 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 7.5 * px.x, rowY), 0).rgb;
+      float3 c8 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 8.5 * px.x, rowY), 0).rgb;
+      if (isAge(c1)) agK = c1.r * 255.0 * 0.008;
+      if (isSig(c6)) agS = c6.r * 255.0 * 0.008;
+      if (isSig(c7)) agH = c7.r * 255.0 * 0.008;
+      if (isSig(c8)) toneL = c8.r;
+    }
+    float pK = exp(-agK * 6.0), pS = exp(-agS * 8.0), pH = exp(-agH * 14.0);
     [loop] for (int k2 = 0; k2 < 26; k2++) {
       float sd = hash(float2(k2, 4.2));
       float t = Time * 0.34 + sd;                                 // one trip ~3 s, all orbs out of phase
@@ -590,7 +604,11 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         l += isData(sm) ? sm.r : 0.3;
       }
       l /= 3.0;
-      float r = (0.011 + 0.012 * l) / zz * (1.0 + 0.3 * kick);
+      // each orb listens to one part: 0 kick (swells), 1 snare (flashes), 2 hat (quick sparkle), 3 bass (breathes)
+      int role = (int)(hash(float2(k2, 7.7)) * 3.999);
+      float grow = role == 0 ? 1.0 + 0.5 * pK : role == 1 ? 1.0 + 0.15 * pS : role == 3 ? 0.8 + 0.5 * toneL : 1.0;
+      float lift = role == 0 ? 1.0 + 0.6 * pK : role == 1 ? 1.0 + 1.6 * pS : role == 2 ? 1.0 + 2.0 * pH : 0.8 + 0.6 * toneL;
+      float r = (0.011 + 0.008 * l) / zz * grow;
       float2 dv = uv - p;
       float2 rd = length(p) > 1e-4 ? normalize(p) : float2(1, 0);
       float along = dot(dv, rd), across = dot(dv, float2(-rd.y, rd.x));
@@ -605,7 +623,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float halo = exp(-d * 1.4) * 0.3;
       // the tail starts at the rim (it used to run through the disc as a thin line) and is as wide as a third of the orb
       float trail = step(along, 0.0) * smoothstep(0.95, 1.6, d) * exp(-across * across / (r * r * 0.1)) * saturate(1.0 + along / max(tl, 1e-3)) * 0.6;
-      glow += (oc * (disk * 0.35 + rim * 1.3 + halo + trail) + float3(1, 1, 1) * core * 0.7) * fade * (0.5 + 0.8 * l);
+      glow += (oc * (disk * 0.35 + rim * 1.3 + halo + trail) + float3(1, 1, 1) * core * 0.7) * fade * (0.45 + 0.5 * l) * lift;
     }
   }
   // ---- 6..10: pure time effects (no audio yet), behind the text like the others ------------------------------
