@@ -143,23 +143,33 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       cl += isData(s) ? s.r : 0.3;
     }
     cl /= 3.0;
+    // Movement never depends on the music (that made it look random): every column falls at its own constant
+    // speed, one whole cell at a time like text in a terminal, and shows real little glyphs (digits and
+    // katakana-like shapes, 3x5). The music only changes brightness: a column's band lights its trail, kicks
+    // flash the leading glyphs.
+    static const uint GLYPHS[14] = { 31599u, 11415u, 29671u, 29391u, 23497u, 31183u, 29330u, 31727u, 23370u, 29642u, 23118u, 29842u, 11949u, 20335u };
     float3 m = 0.0;
     [unroll] for (int layer = 0; layer < 2; layer++) {         // two drops per column, out of phase
       float seed = hash(float2(cell.x, 3.1 + layer * 17.0));
-      float speed = (4.0 + 7.0 * seed) * (0.6 + 0.9 * cl);     // rows per second
-      float span = rows * 1.5;
-      float head = frac(Time * speed / span + seed * 5.3 + layer * 0.5) * span - rows * 0.25;
-      float dy = head - cell.y;                                  // > 0: the head already passed this cell
-      float tail = 4.0 + 16.0 * cl;
+      if (hash(float2(cell.x, 9.7 + layer)) < 0.35) continue;    // not every column rains
+      float speed = 5.0 + 9.0 * seed;                            // rows per second, fixed per column
+      float span = rows * 1.6;
+      float head = floor(frac(Time * speed / span + seed * 5.3 + layer * 0.5) * span - rows * 0.3);
+      float dy = head - cell.y;                                  // >= 0: the head already passed this cell
+      float tail = 8.0 + 10.0 * seed;
       if (dy < 0.0 || dy > tail) continue;
-      float b = exp(-dy / tail * 3.0);
-      float2 sub = floor(inC * float2(3.0, 5.0));
-      bool inGlyph = inC.x > 0.12 && inC.x < 0.88 && inC.y > 0.1 && inC.y < 0.9;
-      float change = floor(Time * (3.0 + 9.0 * hash(cell + 1.7)));              // glyphs flicker to new ones
-      float bit = step(0.45, hash(cell * 1.31 + sub * 0.173 + change * 0.71)) * (inGlyph ? 1.0 : 0.0);
+      float b = pow(saturate(1.0 - dy / tail), 1.6);
+      float2 sub = floor(inC * float2(5.0, 7.0)) - 1.0;          // 3x5 glyph inside a 5x7 cell: 1 px margin
+      float bit = 0.0;
+      if (sub.x >= 0.0 && sub.x < 3.0 && sub.y >= 0.0 && sub.y < 5.0) {
+        float swap = floor(Time * (0.5 + 1.5 * hash(cell + 1.7)));   // a glyph changes now and then
+        uint gi = (uint)(hash(cell * 1.31 + swap * 0.71 + layer) * 13.99);
+        uint bitIx = (uint)((4.0 - sub.y) * 3.0 + (2.0 - sub.x));
+        bit = (float)((GLYPHS[gi] >> bitIx) & 1u);
+      }
       float isHead = dy < 1.0 ? 1.0 : 0.0;
       float3 g = lerp(float3(0.10, 0.95, 0.35), float3(0.80, 1.00, 0.85), isHead);
-      m += g * bit * b * (0.45 + 0.9 * cl) * (1.0 + isHead * (0.6 + 1.2 * kick));
+      m += g * bit * b * (0.35 + 1.0 * cl) * (1.0 + isHead * (0.5 + 1.5 * kick));
     }
     m += float3(0.0, 0.10, 0.04) * bass * bass * exp(-h / 0.2);  // faint green floor glow
     col.rgb += m * STRENGTH * mask;
