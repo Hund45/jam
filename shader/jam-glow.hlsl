@@ -20,8 +20,8 @@ cbuffer PixelShaderSettings {
 #define TOL      (2.5 / 255.0)
 #define STRENGTH 0.40            // overall glow: calm by default
 
-// G = 3 + 16 * preset (0 calm, 1 aurora, 2 bloom, 3 ripple, 4 crt, 5 matrix, 6 tunnel, 7 plasma, 8 warp, 9 fractal, 10 lava): jam's cells always have G & 15 == 3.
-bool isTag(float c) { uint g = (uint)round(c * 255.0); return (g & 15u) == 3u && g < 176u; }
+// G = 3 + 16 * preset (0 calm, 1 aurora, 2 bloom, 3 ripple, 4 crt, 5 matrix, 6 tunnel, 7 plasma, 8 warp, 9 fractal, 10 lava, 11 grid, 12 torus, 13 globe, 14 cubes, 15 helix): jam's cells always have G & 15 == 3.
+bool isTag(float c) { uint g = (uint)round(c * 255.0); return (g & 15u) == 3u; }
 float presetOf(float3 c) { return (float)((uint)round(c.g * 255.0) >> 4); }
 bool isData(float3 c) { return isTag(c.g) && c.b > 239.5 / 255.0 && c.b < 251.5 / 255.0; }
 bool isMarker(float3 c) { return isTag(c.g) && abs(c.b - 238.0 / 255.0) < TOL; }
@@ -252,12 +252,15 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float2 off = radial * push * float2(1.0 / aspect, -1.0);
     float4 bent = shaderTexture.SampleLevel(samplerState, tex + off, 0);
     if (isAny(bent.rgb)) bent.rgb = bgc;
-    col.rgb = lerp(col.rgb, bent.rgb, saturate(abs(push) * 400.0));
+    // jam's input band (a solid dark-grey block) must not wobble: bending its hard cell edges looked jaggy
+    const float3 BANDC = float3(36.0, 37.0, 42.0) / 255.0;
+    bool ui = distance(col.rgb, BANDC) < 0.03 || distance(bent.rgb, BANDC) < 0.03;
+    if (!ui) col.rgb = lerp(col.rgb, bent.rgb, saturate(abs(push) * 400.0));
     // letters catch the ring's colour
     float textAmt = saturate(distance(col.rgb, bgc) * 2.5);
     col.rgb += tint * textAmt * dot(col.rgb, float3(0.3, 0.5, 0.2)) * 0.9;
     // the light itself (dimmer over text so it stays readable), plus a soft bass floor
-    float m2 = isAny(raw.rgb) ? 1.0 : lerp(0.35, 1.0, mask);
+    float m2 = isAny(raw.rgb) || distance(raw.rgb, BANDC) < 0.03 ? 1.0 : lerp(0.35, 1.0, mask);   // band = smooth light
     float3 g2 = light * m2 + palette(0.08) * bass * bass * exp(-h / 0.12) * 0.5 * mask;
     col.rgb += g2 * STRENGTH * 1.4;
     return col;
@@ -379,6 +382,104 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float blob = smoothstep(0.9, 1.4, field);
     float rim = smoothstep(0.55, 0.9, field) * (1.0 - blob);
     glow = lerp(palette(0.05), palette(0.25), saturate(field - 1.0)) * blob * 0.9 + palette(0.1) * rim * 0.5;
+  } else if (preset == 11.0) {
+    // grid: synthwave. A neon grid floor rushing toward you under a striped setting sun.
+    float hor = 0.08;
+    if (cuv.y < hor) {
+      float3 d = float3(cuv.x, cuv.y - hor - 0.001, 1.0);
+      float t = -0.35 / d.y;                                     // floor 0.35 below the eye
+      float2 g = float2(d.x * t, t + Time * 1.6);
+      float2 fw = fwidth(g) * 1.2;
+      float2 gl = 1.0 - smoothstep(0.0, fw + 0.02, abs(frac(g * 0.5) - 0.5) * 2.0 - 0.0);
+      float line2 = max(gl.x, gl.y);
+      float fog = exp(-t * 0.12);
+      glow = lerp(float3(1.0, 0.2, 0.75), float3(0.2, 0.9, 1.0), saturate(t * 0.06)) * line2 * fog * 1.4;
+      glow += float3(0.5, 0.1, 0.4) * exp(-(hor - cuv.y) * 18.0) * 0.5;   // horizon haze
+    } else {
+      float2 sp = cuv - float2(0.0, hor + 0.18);
+      float sun = smoothstep(0.2, 0.19, length(sp));
+      float stripes = step(0.0, sin((cuv.y - Time * 0.03) * 90.0) + (sp.y + 0.05) * 18.0);
+      glow = lerp(float3(1.0, 0.25, 0.55), float3(1.0, 0.8, 0.3), saturate(sp.y * 3.0 + 0.6)) * sun * stripes;
+      glow += float3(0.6, 0.15, 0.5) * exp(-length(sp) * 4.0) * 0.35;
+      glow += float3(0.8, 0.85, 1.0) * step(0.997, hash(floor(cuv * 220.0))) * (0.5 + 0.5 * sin(Time * 2.0 + hash(floor(cuv * 220.0)) * 30.0));
+    }
+  } else if (preset == 12.0) {
+    // torus: a glowing ring donut tumbling in space (raymarched; volumetric glow from how close each ray passes).
+    float3 ro = float3(0, 0, -3.2), rd = normalize(float3(cuv, 1.6));
+    float a = Time * 0.35, b = Time * 0.23;
+    float acc = 0.0, t = 0.0, hitT = -1.0;
+    [loop] for (int s = 0; s < 48; s++) {
+      float3 p = ro + rd * t;
+      p.yz = float2(p.y * cos(a) - p.z * sin(a), p.y * sin(a) + p.z * cos(a));
+      p.xz = float2(p.x * cos(b) - p.z * sin(b), p.x * sin(b) + p.z * cos(b));
+      float2 q = float2(length(p.xz) - 1.1, p.y);
+      float dd = length(q) - 0.18 - 0.04 * sin(atan2(p.z, p.x) * 6.0 + Time * 2.0);
+      acc += 0.012 / (0.02 + dd * dd);
+      if (dd < 0.002) { hitT = t; break; }
+      t += max(dd * 0.8, 0.02);
+      if (t > 7.0) break;
+    }
+    glow = palette(frac(Time * 0.03 + 0.2)) * acc * 0.035 + (hitT > 0.0 ? palette(frac(Time * 0.03 + 0.6)) * 0.6 : 0.0);
+  } else if (preset == 13.0) {
+    // globe: a rotating sphere of light dots, the back side faint through the front (x-ray look).
+    float R = 0.42;
+    float2 p = cuv;
+    float r2 = dot(p, p);
+    if (r2 < R * R) {
+      float zf = sqrt(R * R - r2);
+      [unroll] for (int side = 0; side < 2; side++) {
+        float3 s = float3(p, side == 0 ? -zf : zf) / R;        // front (toward us) and back
+        float rot = Time * 0.25;
+        s.xz = float2(s.x * cos(rot) - s.z * sin(rot), s.x * sin(rot) + s.z * cos(rot));
+        s.yz = float2(s.y * cos(0.35) - s.z * sin(0.35), s.y * sin(0.35) + s.z * cos(0.35));
+        float lat = asin(clamp(s.y, -1.0, 1.0)), lon = atan2(s.z, s.x);
+        float2 g = float2(lon / 6.28318 * 48.0, lat / 3.14159 * 24.0);
+        float2 f = frac(g) - 0.5;
+        float dotv = smoothstep(0.22, 0.05, length(f * float2(max(cos(lat), 0.15), 1.0)));
+        float w = side == 0 ? 1.0 : 0.25;
+        glow += palette(frac(lat / 3.14159 + 0.5 + Time * 0.02)) * dotv * w * 1.4;
+      }
+      glow += float3(0.2, 0.3, 0.6) * pow(saturate(sqrt(r2) / R), 6.0) * 0.6;   // rim light
+    }
+    glow += float3(0.2, 0.3, 0.6) * exp(-abs(sqrt(r2) - R) * 30.0) * 0.4;
+  } else if (preset == 14.0) {
+    // cubes: flying through an endless field of slowly spinning glowing cubes (raymarched, repeated space).
+    float3 ro = float3(0.0, 0.0, Time * 1.2), rd = normalize(float3(cuv, 1.3));
+    float rr2 = Time * 0.1;
+    rd.xy = float2(rd.x * cos(rr2) - rd.y * sin(rr2), rd.x * sin(rr2) + rd.y * cos(rr2));
+    float t = 0.0, acc = 0.0, edge = 0.0;
+    [loop] for (int s = 0; s < 56; s++) {
+      float3 p = ro + rd * t;
+      float3 cell = floor(p / 3.0);
+      float3 q = (frac(p / 3.0) - 0.5) * 3.0;
+      float sp = Time * 0.5 + hash(cell.xy + cell.z) * 6.28;
+      q.xy = float2(q.x * cos(sp) - q.y * sin(sp), q.x * sin(sp) + q.y * cos(sp));
+      q.xz = float2(q.x * cos(sp * 0.7) - q.z * sin(sp * 0.7), q.x * sin(sp * 0.7) + q.z * cos(sp * 0.7));
+      float3 bq = abs(q) - 0.35;
+      float dd = length(max(bq, 0.0)) + min(max(bq.x, max(bq.y, bq.z)), 0.0);
+      acc += 0.006 / (0.01 + dd * dd) * exp(-t * 0.12);
+      if (dd < 0.002) { edge = exp(-t * 0.12); break; }
+      t += max(dd * 0.9, 0.03);
+      if (t > 24.0) break;
+    }
+    glow = palette(frac(t * 0.03 + Time * 0.02)) * (acc * 0.03 + edge * 0.5);
+  } else if (preset == 15.0) {
+    // helix: a DNA double helix turning in 3D across the window, beads and rungs lit by depth.
+    float x = cuv.x * 3.0, ph = x * 2.2 + Time * 0.8;
+    float A = 0.22;
+    [unroll] for (int k5 = 0; k5 < 2; k5++) {
+      float a5 = ph + k5 * 3.14159;
+      float y = sin(a5) * A, z = cos(a5);                       // z: +1 near, -1 far
+      float depth = 0.5 + 0.5 * z;
+      float d = abs(cuv.y - y);
+      float strand = exp(-d * d / (0.0004 + 0.0006 * depth)) * lerp(0.25, 1.0, depth);
+      float bead = smoothstep(0.35, 0.0, abs(frac(x * 2.0) - 0.5)) * strand;
+      glow += (k5 == 0 ? palette(0.15) : palette(0.75)) * (strand * 0.7 + bead * 0.8);
+    }
+    float rung = smoothstep(0.08, 0.0, abs(frac(x * 2.0) - 0.5));
+    float ys = sin(ph) * A;
+    float inside = step(abs(cuv.y), abs(ys)) * rung;
+    glow += palette(0.45) * inside * 0.35 * (0.6 + 0.4 * cos(ph));
   }
   if (preset >= 1.0) {
     glow *= STRENGTH * mask;
