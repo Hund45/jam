@@ -562,37 +562,49 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     }
     glow *= (0.30 + 0.9 * lvl + 0.4 * bass) * (1.0 + 0.35 * kick);
   } else if (preset == 2.0) {
-    // ---- bloom: flying through a field of glowing orbs. Each orb is born far away near the centre, small and
-    // dim, and drifts toward us (perspective: x/z), growing and going out of focus until it passes the camera;
-    // then it is reborn far away at a new spot. Flight speed is constant (music-driven speed makes motion jump);
-    // the music drives each orb's size and brightness through its own band, and kicks pulse them all.
+    // ---- bloom: a warp flight through neon orbs. Each orb is born far away near the centre and rushes toward
+    // you (perspective: x/z), growing until it passes the camera, then is reborn far away. Round, crisp orbs
+    // (bright core, neon rim, small halo) with a thin trail pointing back to the vanishing point; faint speed
+    // lines stream out behind them. Flight speed is constant; the music drives each orb's size and brightness
+    // through its own band, and kicks pulse them all.
     float2 uv = float2((tex.x - 0.5) * aspect, 0.5 - tex.y);
-    [loop] for (int k2 = 0; k2 < 22; k2++) {
+    float3 neon[5] = { float3(1.0, 0.15, 0.6), float3(0.1, 0.9, 1.0), float3(0.55, 1.0, 0.15), float3(0.25, 0.4, 1.0), float3(0.75, 0.2, 1.0) };
+    // speed lines: thin rays rushing outward
+    float ru = length(uv), au = atan2(uv.y, uv.x);
+    float ray = hash(float2(floor(au * 60.0), 1.3));
+    float flow = frac(log(max(ru, 1e-3)) * 1.2 - Time * 1.1 + ray * 10.0);
+    float sline = step(0.9, ray) * smoothstep(0.0, 0.08, flow) * smoothstep(0.45, 0.1, flow) * smoothstep(0.04, 0.5, ru);
+    glow += neon[(int)(ray * 47.0) % 5] * sline * 0.18;
+    glow += float3(0.5, 0.3, 1.0) * exp(-ru * 7.0) * 0.25;           // glow at the vanishing point
+    [loop] for (int k2 = 0; k2 < 26; k2++) {
       float sd = hash(float2(k2, 4.2));
-      float t = Time * 0.22 + sd;                                 // one trip ~4.5 s, all orbs out of phase
+      float t = Time * 0.34 + sd;                                 // one trip ~3 s, all orbs out of phase
       float cyc = floor(t), z = 1.0 - frac(t);                   // z: 1 = far, 0 = at the camera
-      float zz = 0.06 + 1.4 * z;
+      float zz = 0.05 + 1.4 * z;
       float2 lane = float2(hash(float2(k2, cyc + 0.5)) - 0.5, hash(float2(cyc + 3.3, k2)) - 0.5) * float2(1.6, 1.0);
       float2 p = lane / zz * 0.35;                                 // projected centre
       float fx = hash(float2(k2 * 1.7, cyc));                      // which part of the spectrum this orb hears
       float l = 0.0;
       [loop] for (int k3 = -1; k3 <= 1; k3++) {
-        float3 s = shaderTexture.SampleLevel(samplerState, float2(saturate(fx + k3 * 0.015), rowY), 0).rgb;
-        l += isData(s) ? s.r : 0.3;
+        float3 sm = shaderTexture.SampleLevel(samplerState, float2(saturate(fx + k3 * 0.015), rowY), 0).rgb;
+        l += isData(sm) ? sm.r : 0.3;
       }
       l /= 3.0;
-      float r = (0.010 + 0.016 * l) / zz * (1.0 + 0.3 * kick);
+      float r = (0.011 + 0.012 * l) / zz * (1.0 + 0.3 * kick);
       float2 dv = uv - p;
-      float2 rd = length(p) > 1e-4 ? normalize(p) : float2(1, 0);   // round orbs (a motion-blur stretch looked like ellipses)
+      float2 rd = length(p) > 1e-4 ? normalize(p) : float2(1, 0);
       float along = dot(dv, rd), across = dot(dv, float2(-rd.y, rd.x));
-      float dd = (along * along + across * across) / (r * r);
-      if (dd > 60.0) continue;
-      float fade = smoothstep(1.0, 0.8, z) * smoothstep(0.0, 0.15, z);   // fade in far away, out as it passes
-      float focus = saturate(z * 2.0);                                     // near = out of focus: softer core
-      float core = exp(-dd * lerp(0.7, 2.5, focus));
-      float halo = 1.0 / (1.0 + dd * 1.2) * smoothstep(60.0, 6.0, dd);
-      float3 oc = palette(fx);
-      glow += (lerp(oc, 1.0, 0.4 * focus) * core * lerp(0.6, 1.3, focus) + oc * halo * 0.35) * fade * (0.25 + 1.0 * l);
+      float tl = min(length(p) * 0.45, 0.35) * (1.0 - z);         // trail length: longer the faster it moves
+      float d = length(dv) / r;
+      if (d > 14.0 && (along > 0.0 || along < -tl - r || abs(across) > r)) continue;
+      float fade = smoothstep(1.0, 0.85, z) * smoothstep(0.0, 0.12, z);
+      float3 oc = neon[(int)(hash(float2(k2, cyc + 9.1)) * 4.999)];
+      float disk = smoothstep(1.0, 0.9, d);                        // crisp edge
+      float rim = exp(-pow((d - 0.9) / 0.09, 2.0));                // neon ring at the edge
+      float core = exp(-d * d * 4.0);
+      float halo = exp(-d * 1.4) * 0.3;
+      float trail = step(along, 0.0) * exp(-across * across / (r * r * 0.06)) * saturate(1.0 + along / max(tl, 1e-3)) * 0.7;
+      glow += (oc * (disk * 0.35 + rim * 1.3 + halo + trail) + float3(1, 1, 1) * core * 0.7) * fade * (0.5 + 0.8 * l);
     }
   }
   // ---- 6..10: pure time effects (no audio yet), behind the text like the others ------------------------------
