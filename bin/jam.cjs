@@ -118,8 +118,8 @@ function HELP() {
   jam --debug-input       log raw keystrokes to ~/.jam/input-debug.log (for prompt bugs)
 
 In the conversation:
-  <message>               goes to the lead AI (quick, cheapest)
-  @codex <message>        goes to codex · @all goes to everyone in parallel
+  <message>               goes to every AI in this jam
+  @codex <message>        goes only to codex · @all is an alias for everyone
   /deep <question>        blind round: everyone answers alone, reveal, then one discussion round
   /debate <topic>         two AIs argue it out, picking their own positions; type to step in, esc = pause
                           /debate continue [what you want to say] · /debate recap
@@ -137,12 +137,18 @@ In the conversation:
 const GO = /^((ok(ay)?|alright|yes|yep|nice|good|cool|great)[\s,!.]*)*(let'?s\s+)?(go|build( it)?|do it|ship it|start)\b/i;
 const isGo = text => text.length < 160 && GO.test(text.trim());
 
+const GO_LINES = {
+  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | doing". Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished.',
+  'go-follow': '\nThe user said go. The lead has written the split onto the jam board (below). Do only the tasks the board gives you, and do not edit files the board gives to another AI. If the board gives you nothing, say so in one line and stop. End your line with "| done" when finished.',
+  go: '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Keep the jam board (below) current and stay in the files it gives you.',
+};
+
 function framing(ai, mode) {
   const others = S.meta.members.filter(m => m !== ai).map(m => meta(m).name).join(', ') || 'nobody else yet';
   return `[jam] You are ${meta(ai).name} in a jam: one shared terminal conversation between the user and several AIs (also in: ${others}).
 You have your full normal tools, MCP servers and instructions, exactly as in your own CLI, and nothing asks for approval. Working folder: ${S.meta.cwd}. Do whatever the task needs; just never wipe drives, system folders or the whole user folder.
 Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conversation routine quick and silent: the user wants a fast, fluid conversation.
-Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.${mode === 'go' ? '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Other AIs work at the same time: coordinate files via the mailbox (check/lease) and stay in the files you agreed on.' : ''}${mode !== 'quick' && mode !== 'go' ? '\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
@@ -151,6 +157,7 @@ function fmt(e) {
   if (e.kind === 'debate') return `[jam] debate ${e.action === 'start' ? (e.speakers ? `started between ${e.speakers.join(' and ')}: "${e.topic}"` : `started: "${e.topic}" - ${e.for} argues FOR, ${e.against} argues AGAINST`) : e.action === 'moderator' ? `- the user stepped in: ${e.text}` : 'paused'}`;
   if (e.kind === 'member') return `[jam] ${e.ai} ${e.action === 'in' ? 'joined' : 'left'} the jam`;
   if (e.kind === 'decision') return `[jam] decision accepted by the user: ${e.text}`;
+  if (e.kind === 'conflict') return `[jam] warning: ${e.ai} edited ${e.file}, which the board gives to ${e.owner}. Check that both changes survived.`;
   return null;
 }
 const convo = evs => evs.map(fmt).filter(Boolean).join('\n\n');
@@ -160,24 +167,38 @@ function packetFor(ai, mode) {
   const rel = S.events.filter(e => e.seq > p.lastSeq && !(e.kind === 'reply' && e.ai === ai) && fmt(e));
   if (!p.sessionId) {
     const recent = S.events.filter(e => fmt(e)).slice(-15);          // fresh session: brief + the last 15 messages
-    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
+    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n${boardBlock()}--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
   }
-  return `${framing(ai, mode)}\n--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
+  return `${framing(ai, mode)}\n${boardBlock()}--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
 }
 
+// Spacer lines carry an invisible marker for the glow shader while /vibe glows: scrolled back, the shader still
+// finds jam's markers and shows a calm fixed glow instead of switching off. 'off' marks /vibe off. The shader
+// paints these cells over with the background, so they never show; outside the glow they are plain blank lines.
+function markerLine(kind = 'on') {
+  if (!(status.vibe && status.glow !== 'off') && kind === 'on') return '';
+  const w = Math.max(10, (process.stdout.columns || 80) - 1);
+  return `\x1b[48;2;0;3;${kind === 'off' ? 237 : 238}m${' '.repeat(w)}\x1b[0m`;
+}
+
+// Windows Terminal OSC 11 changes its default background and repaints the whole shader surface.
+// Do not use it as a live audio transport; the footer's single data row carries the signal cheaply.
+
 function printAnswer(ai, text, label) {
-  status.log('');
+  status.log(markerLine());
   const u = lastUsage[ai];
   const tok = u ? ` · ${fmtK(real(u))} tokens (${fmtK(Math.max(0, u.in - u.cached))} new in · ${fmtK(u.out)} out)` : '';
   status.log(` ${rgb(meta(ai).color, '●')} ${bold(tag(ai))}  ${dim(modelOf(ai) + (label ? ' · ' + label : '') + tok)}`);
   status.log('');
-  status.log(ui.render(text.trim()));
+  const m = markerLine();
+  const body = ui.render(text.trim());
+  status.log(m ? body.split('\n').map(l => l.trim() ? l : m).join('\n') : body);   // paragraph gaps carry markers too
 }
 
 // One AI turn with live activity in the footer. handles: an array or Set that esc-to-stop cancels.
 async function runJob(j, { hold = false, handles }) {
   status.start(j.ai, j.effort ? { ...meta(j.ai), label: `${meta(j.ai).label} · ${j.effort}` } : meta(j.ai));
-  const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => status.log(`  ${rgb(meta(j.ai).color, '│')} ${dim(j.ai.padEnd(7) + ev.text)}`) });
+  const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => { status.log(`  ${rgb(meta(j.ai).color, '│')} ${dim(j.ai.padEnd(7) + ev.text)}`); watchWrite(j.ai, ev.text); } });
   if (handles.add) handles.add(h); else handles.push(h);
   const r = await h.promise;
   if (handles.delete) handles.delete(h);
@@ -197,7 +218,8 @@ async function runMany(jobs, { hold = false, hint = '' } = {}) {
   const handles = [];
   let stopped = false;
   status.hint = hint;
-  const off = ui.workInput({ labelFor, history, onPasteImage, onCancel: () => { if (!stopped) { stopped = true; handles.forEach(h => h.cancel()); status.note = 'stopping…'; status.draw(); } } });
+  const off = ui.workInput({ labelFor, history, onPasteImage, onCancel: () => { if (!stopped) { stopped = true; handles.forEach(h => h.cancel()); status.note = 'stopping…'; status.draw(); } },
+    onImmediate: line => { status.log(dim(`  › ${line}   (now)`)); Promise.resolve(handle(line)).catch(e => status.log(dim(`  command failed: ${e.message}`))); } });
   const results = await Promise.all(jobs.map(j => runJob(j, { hold, handles })));
   off();
   status.stop();
@@ -234,6 +256,9 @@ function workStart() {
     w.stopped = true;
     for (const l of Object.values(lanes)) l.pending.length = 0;
     w.handles.forEach(h => h.cancel()); status.note = 'stopping…'; status.draw();
+  }, onImmediate: line => {
+    status.log(dim(`  › ${line}   (now)`));
+    Promise.resolve(handle(line)).catch(e => status.log(dim(`  command failed: ${e.message}`)));
   } });
 }
 function workEnd() {
@@ -243,17 +268,70 @@ function workEnd() {
   if (w.stopped) console.log(dim('  stopped.'));
 }
 
+// ---- board: who does what --------------------------------------------------------------------
+// One small file per jam (session folder). The AIs keep it themselves; jam puts it into every prompt, staggers
+// "go" rounds around it and warns when an AI edits a file the board gives to another. Line format:
+//   - claude: <task> | files: lib/a.cjs, shader/b.hlsl | doing
+const boardFile = () => path.join(S.dir, 'board.md');
+const readBoard = () => { try { return fs.readFileSync(boardFile(), 'utf8').trim(); } catch { return ''; } };
+const boardMtime = () => { try { return fs.statSync(boardFile()).mtimeMs; } catch { return 0; } };
+const boardBlock = () => { const b = readBoard(); return `--- board (${boardFile()}) ---\n${b ? b.split('\n').slice(-40).join('\n') : '(empty)'}\n`; };
+function boardOwners() {                                           // file name -> owner
+  const m = new Map();
+  for (const line of readBoard().split('\n')) {
+    const o = /^\s*-\s*\[?\s*(claude|codex|gemini)\b/i.exec(line);
+    const f = o && /files?\s*:\s*([^|]+)/i.exec(line);
+    if (!f || /\|\s*done\s*$/i.test(line)) continue;                // finished tasks free their files
+    for (const x of f[1].split(/[,\s]+/).filter(Boolean)) m.set(path.basename(x.replace(/[`'"]/g, '')).toLowerCase(), o[1].toLowerCase());
+  }
+  return m;
+}
+const warned = new Set();
+function watchWrite(ai, text) {
+  const w = /^(write|edit|multiedit)\s+(.+)$/i.exec(String(text).trim());
+  if (!w) return;
+  const file = path.basename(w[2].replace(/…$/, '').trim()).toLowerCase();
+  const owner = boardOwners().get(file);
+  if (!owner || owner === ai || warned.has(ai + '|' + file)) return;
+  warned.add(ai + '|' + file);
+  status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${ai} is editing ${file}, which the board gives to ${owner}`)}`);
+  S.add({ kind: 'conflict', ai, file, owner });
+}
+function waitBoard(since, ms) {                                    // resolves when the board changes, or after ms
+  return new Promise(resolve => {
+    const t0 = Date.now();
+    const t = setInterval(() => { if (boardMtime() > since || Date.now() - t0 > ms) { clearInterval(t); resolve(boardMtime() > since); } }, 500);
+  });
+}
+
 async function quick(targets, text, { think = false, images = [] } = {}) {
-  targets = await usable(targets);
-  if (!targets.length) return;
+  workStart();                                    // footer (and the glow's data row) back at once, not after the
+  targets = await usable(targets);                // ~0.5-1 s usage check: the glow used to freeze right after Enter
+  if (!targets.length) { workEnd(); return; }
   const ev = S.add({ kind: 'user', text, to: targets, mode: 'quick', ...(images.length ? { images } : {}) });
   const mode = targets.length > 1 ? (isGo(text) ? 'go' : 'parallel') : 'quick';
-  for (const ai of targets) {
+  const enqueue = (ai, m) => {
     const l = lane(ai);
-    l.pending.push({ ev, text, think, images, mode });
+    l.pending.push({ ev, text, think, images, mode: m });
     if (l.busy) status.log(dim(`    queued for ${ai}: it is still working; it gets this as its next turn`));
     else runLane(ai);
+  };
+  if (mode === 'go') {
+    // Staggered go: the lead writes the split onto the board first; the others start once it is there (max 90 s),
+    // so two AIs never both grab the same task again.
+    const lead = targets.includes(S.meta.lead) ? S.meta.lead : targets[0];
+    const rest = targets.filter(a => a !== lead), since = boardMtime();
+    enqueue(lead, 'go-lead');
+    if (rest.length) {
+      status.log(dim(`    ${lead} writes the split onto the board first; ${rest.join(', ')} start${rest.length > 1 ? '' : 's'} as soon as it is there`));
+      waitBoard(since, 90000).then(ok => {
+        if (!ok) status.log(dim(`    no board update from ${lead} after 90 s; starting ${rest.join(', ')} anyway`));
+        for (const ai of rest) enqueue(ai, 'go-follow');
+      });
+    }
+    return;
   }
+  for (const ai of targets) enqueue(ai, mode);
 }
 
 async function runLane(ai) {
@@ -265,7 +343,7 @@ async function runLane(ai) {
   try {
     while (l.pending.length && !w.stopped) {
       const batch = l.pending.splice(0), last = batch[batch.length - 1];
-      const mode = batch.some(b => b.mode === 'go') ? 'go' : last.mode;
+      const mode = (batch.find(b => b.mode.startsWith('go')) || last).mode;
       await runJob({
         ai, prompt: packetFor(ai, mode), sessionId: S.provider(ai).sessionId,
         effort: batch.every(b => effortFor(ai, b.text, b.think)) ? effortFor(ai, last.text, last.think) : undefined,
@@ -492,18 +570,19 @@ async function handle(line) {
           audioStop = null;
           status.setVibeEnabled(false);
           if (status.setGlow) status.setGlow(false);
-          console.log(dim('  vibe off'));
+          if (glowActive()) status.log(markerLine('off'));   // tells the shader: no ambient glow below this point
+          status.log(dim('  vibe off'));
           return true;
         }
         if (audioStop) audioStop();
         if (status.vibe) status.setVibeEnabled(false);
         const glow = glowActive();                                  // inside the Windows Terminal jam profile: shader glow
-        console.log(dim(`  vibe on · ${audioDevice}${glow ? ' · shader glow' : ' · meter (for the glow: jam --setup-glow, then open the jam tab)'}`));
+        status.log(dim(`  vibe on · ${audioDevice}${glow ? ' · shader glow' : ' · meter (for the glow: jam --setup-glow, then open the jam tab)'}`));
         status.setVibeEnabled(true);
         if (status.setGlow) status.setGlow(glow);
         audioStop = startAudio({
           device: audioDevice,
-          onFrame: frame => status.setAudio(frame),
+          onFrame: frame => { status.setAudio(frame); },
           onInfo: info => {
             if (info.ready) status.log(`  listening to ${info.device} (${info.mode})`);
             else if (info.error) {
@@ -551,22 +630,27 @@ async function handle(line) {
       default: console.log(dim(`  unknown command ${cmd} · /help`)); return true;
     }
   }
-  // @mentions at the start pick the targets; otherwise the lead answers.
+  // @mentions at the start pick the targets; otherwise everyone in this jam answers.
   const think = t.startsWith('!');                                // !message = full reasoning effort this turn
   const words = (think ? t.slice(1) : t).trim().split(/\s+/);
-  const targets = [];
+  const targets = [], mentioned = [];
   while (words[0] && words[0].startsWith('@')) {
     const w = words.shift().slice(1).toLowerCase();
-    if (w === 'all') targets.push(...S.meta.members);
-    else if (known(w)) { if (!S.meta.members.includes(w)) setMembers([...S.meta.members, w], `${w} joined`); targets.push(w); }
+    if (w === 'all') { targets.push(...S.meta.members); mentioned.push('all'); }
+    else if (known(w)) { if (!S.meta.members.includes(w)) setMembers([...S.meta.members, w], `${w} joined`); targets.push(w); mentioned.push(w); }
   }
   const text = words.join(' ');
   if (!text) return true;
+  if (mentioned.length) {
+    const labels = [...new Set(mentioned)].map(w => w === 'all'
+      ? rgb([230, 190, 95], '@all')
+      : rgb(AIS[w].color, '@' + w));
+    status.log(`  ${labels.join(dim(', '))} ${dim('→')} ${text}`);
+  }
   const images = pasted.filter(p => text.includes(p.chip));
   pasted = [];
-  // No @name: the lead, or whoever is free if the lead is still working.
-  const free = [S.meta.lead, ...S.meta.members].find(m => !lane(m).busy) || S.meta.lead;
-  await quick(targets.length ? [...new Set(targets)] : [free], text, { think, images });
+  // No @name: everyone in the jam (the user picked them to talk to all of them); @claude / @codex for one.
+  await quick(targets.length ? [...new Set(targets)] : [...S.meta.members], text, { think, images });
   return true;
 }
 

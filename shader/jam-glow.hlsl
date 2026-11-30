@@ -20,6 +20,9 @@ cbuffer PixelShaderSettings {
 #define STRENGTH 0.40            // overall glow: calm by default
 
 bool isData(float3 c) { return abs(c.g - 3.0 / 255.0) < TOL && c.b > 239.5 / 255.0 && c.b < 251.5 / 255.0; }
+bool isMarker(float3 c) { return abs(c.g - 3.0 / 255.0) < TOL && abs(c.b - 238.0 / 255.0) < TOL; }
+bool isOff(float3 c) { return abs(c.g - 3.0 / 255.0) < TOL && abs(c.b - 237.0 / 255.0) < TOL; }
+bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c); }
 float kickOf(float3 c) { return saturate((c.b * 255.0 - 240.0) / 11.0); }
 
 // warm (bass) -> rose -> violet -> teal (highs)
@@ -38,18 +41,30 @@ float vnoise(float2 p) {
 }
 float fbm(float2 p) { return 0.55 * vnoise(p) + 0.3 * vnoise(p * 2.1 + 7.3) + 0.15 * vnoise(p * 4.3 + 2.9); }
 
+// Audio is carried by the hidden data row in jam's footer, so the shader does not
+// change the terminal background or force full-window repaints.
+#define BASE float3(12.0 / 255.0, 12.0 / 255.0, 12.0 / 255.0)   // Campbell #0C0C0C
+
 float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   float4 col = shaderTexture.Sample(samplerState, tex);
   float2 px = 1.0 / Resolution;
+  float3 bgc = Background.rgb;
 
-  // Find the data row: scan up from the bottom in 5 px steps at the centre column (same for every pixel, cached).
-  float rowY = -1.0;
+  // Find the lowest jam row on screen: scan up from the bottom in 5 px steps at the centre column (same for every
+  // pixel, cached). A data row carries live music. A marker row (jam's spacer lines while /vibe is on) = this is jam
+  // scrolled back: show the calm ambient layer instead of switching off. An off row (/vibe off) = no glow.
+  float rowY = -1.0, kind = 0.0;                     // kind: 1 data, 2 ambient marker, 3 off
   [loop] for (int i = 0; i < 600; i++) {
     float y = 1.0 - (i * 5 + 2) * px.y;
     if (y <= 0.0) break;
-    if (isData(shaderTexture.SampleLevel(samplerState, float2(0.5, y), 0).rgb)) { rowY = y; break; }
+    float3 s = shaderTexture.SampleLevel(samplerState, float2(0.5, y), 0).rgb;
+    if (isData(s)) { rowY = y; kind = 1.0; break; }
+    if (isMarker(s)) { rowY = y; kind = 2.0; break; }
+    if (isOff(s)) { rowY = y; kind = 3.0; break; }
   }
-  if (rowY < 0.0) return col;
+  if (kind == 0.0) return col;
+  if (isAny(col.rgb)) col.rgb = bgc;                 // jam's data and marker cells are never shown as such (the data row was visible)
+  if (kind == 3.0) return col;
 
   // Slow drift: the glow is sampled slightly sideways along a noise field, so it flows instead of standing still.
   float drift = (fbm(float2(tex.x * 3.0, tex.y * 2.0 + Time * 0.07)) - 0.5) * 0.06;
@@ -69,13 +84,16 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   }
   bass = bn > 0.0 ? bass / bn : 0.0;
   float kick = kickOf(shaderTexture.SampleLevel(samplerState, float2(0.5, rowY), 0).rgb);
-
-  bool self = isData(col.rgb);                       // the data row itself becomes background + glow
-  if (self) col.rgb = Background.rgb;
+  if (kind == 2.0) {                                 // ambient: a fixed, calm "medium" glow that just drifts
+    lvl = 0.32 + 0.12 * fbm(float2(tex.x * 2.5 + Time * 0.02, 1.7));
+    bass = 0.3; kick = 0.0;
+  }
+  float4 raw = shaderTexture.Sample(samplerState, tex);
+  bool self = isAny(raw.rgb);
 
   // Soft mask: 1 on pure background, fading to 0 on text and UI; anti-aliased glyph edges get a partial glow
   // instead of a dark rim.
-  float mask = self ? 1.0 : 1.0 - smoothstep(0.015, 0.22, distance(col.rgb, Background.rgb));
+  float mask = self ? 1.0 : 1.0 - smoothstep(0.015, 0.22, distance(col.rgb, bgc));
   if (mask <= 0.0) return col;
 
   float h = 1.0 - tex.y;                             // 0 at the bottom edge, 1 at the top
