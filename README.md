@@ -119,3 +119,7 @@ for %f in (test\*.test.cjs) do node %f     # in cmd; each test prints "ok"
 ## Requirements
 
 Windows 10/11, Node 18+, and at least one of the CLIs above, logged in. The visuals need Windows Terminal.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Provided as is, without warranty.
