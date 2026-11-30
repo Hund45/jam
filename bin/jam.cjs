@@ -166,7 +166,8 @@ function framing(ai, mode) {
 You have your full normal tools, MCP servers and instructions, exactly as in your own CLI, and nothing asks for approval. Working folder: ${S.meta.cwd}. Do whatever the task needs; just never wipe drives, system folders or the whole user folder.
 Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conversation routine quick and silent: the user wants a fast, fluid conversation.
 Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.
-If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.
+While you work with tools, keep the user posted like in your own CLI: before each step write one short plain line of text, e.g. "Checking whether the repo is in sync." or "Found it: the label ignores members; fixing that next." The user sees these live; the final reply still sums it up.${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
@@ -223,8 +224,10 @@ async function runJob(j, { hold = false, handles }) {
     lastAt = Date.now();
     if (ev.kind === 'say') {        // a message mid-turn (e.g. "open this link"): show it now, readable, not when the turn ends
       lastLine = ev.text.trim().split('\n')[0];
+      const t = ev.text.trim();
+      if (!t.includes('\n') && t.length <= 160) { status.log(`  ${bar} ${rgb(meta(j.ai).color, j.ai.padEnd(7) + '▸')} ${t}`); return; }   // a status line
       status.log(`  ${bar} ${bold(tag(j.ai))} ${dim('(while working)')}`);
-      status.log(ui.render(ev.text.trim()).split('\n').map(l => `  ${bar} ${l}`).join('\n'));
+      status.log(ui.render(t).split('\n').map(l => `  ${bar} ${l}`).join('\n'));
       return;
     }
     lastLine = ev.text;
