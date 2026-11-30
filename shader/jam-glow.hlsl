@@ -900,6 +900,44 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     // the floor: a faint coloured haze along the bottom, brighter where the wave above is loud
     glow += cE * exp(-(Resolution.y - pos.y) / (Resolution.y * 0.12)) * 0.06 * (0.3 + env);
   }
+  if (preset == 23.0) {
+    // ring: a round visualizer in the middle of the screen. A thin neon circle, and around it 128 thin bars pointing
+    // outward, each as long as its band is loud (bass at the top, highs at the bottom, mirrored left and right), in a
+    // colour sweep magenta > cyan > blue > violet around the circle. The whole thing turns very slowly; kicks brighten
+    // the circle, the bass line fills its inside with a faint glow.
+    float sc = max(Scale, 1.0), pxu = 1.0 / Resolution.y;        // one pixel in cuv units
+    float rA = Time * 0.015;
+    float2 q = float2(cuv.x * cos(rA) - cuv.y * sin(rA), cuv.x * sin(rA) + cuv.y * cos(rA));
+    float r = length(q), ang = atan2(q.x, q.y);                    // 0 at the top, clockwise
+    float a01 = frac(ang / 6.28318 + 1.0);
+    float rT = 0.0;
+    float tK = 9.0;
+    if (kind == 1.0 && cw0 > 0.0) {
+      float3 c1 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 1.5 * px.x, rowY), 0).rgb;
+      float3 c8 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 8.5 * px.x, rowY), 0).rgb;
+      if (isAge(c1)) tK = c1.r * 255.0 * 0.008;
+      rT = isSig(c8) ? c8.r : bass;
+    }
+    float pK2 = exp(-tK * 6.0);
+    static const float3 RC[5] = { float3(0.85, 0.20, 1.0), float3(0.20, 0.95, 0.90), float3(0.15, 0.55, 1.0), float3(0.55, 0.25, 1.0), float3(0.85, 0.20, 1.0) };
+    float ct = a01 * 4.0; int ci = min((int)ct, 3);
+    float3 c = lerp(RC[ci], RC[ci + 1], smoothstep(0.0, 1.0, ct - ci));
+    const float N = 128.0, R0 = 0.17;
+    float bi = floor(a01 * N), ac = (bi + 0.5) / N;
+    float fm = abs(ac - 0.5) * 2.0;                                // 1 at the top (bass) .. 0 at the bottom (highs)
+    float3 sm = shaderTexture.SampleLevel(samplerState, float2(saturate(1.0 - fm), rowY), 0).rgb;
+    float lv = isData(sm) ? sm.r : 0.25 + 0.12 * sin(Time * 0.8 + bi * 0.3);
+    float L = 0.012 + 0.20 * lv * (0.6 + 0.4 * hash(float2(bi, 2.9)));
+    float across = abs(frac(a01 * N) - 0.5) / N * 6.28318 * r / pxu;   // px from the bar's centre line
+    float hw = min(0.30 * 6.28318 * r / N / pxu, 1.6 * sc);
+    float r1 = R0 + 0.022, r2 = r1 + L;
+    float bar = (1.0 - smoothstep(hw - 0.7, hw + 0.7, across)) * smoothstep(r1 - pxu, r1 + pxu, r) * (1.0 - smoothstep(r2 - pxu, r2 + pxu, r));
+    float circ = exp(-pow((r - R0) / (1.3 * sc * pxu), 2.0)) * (1.0 + 0.8 * pK2) + exp(-abs(r - R0) / 0.01) * 0.15;
+    float3 cR = lerp(RC[(int)(frac(a01 + 0.5) * 3.999)], c, 0.5);   // the circle runs a shifted sweep, like the picture
+    glow = c * bar * (0.8 + 0.4 * lv) + cR * circ;
+    glow += c * exp(-max(r - r1, 0.0) / 0.05) * step(r1, r) * 0.05 * lv;        // soft glow at the bars' feet
+    glow += lerp(c, float3(0.5, 0.4, 1.0), 0.5) * smoothstep(R0, 0.0, r) * 0.05 * rT; // the bass line fills the inside
+  }
   if (preset >= 1.0) {
     glow *= STRENGTH * mask;
     glow += (hash(pos.xy + frac(Time) * 61.0) - 0.5) / 255.0 * step(0.002, dot(glow, 1.0));
