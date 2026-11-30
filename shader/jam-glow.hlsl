@@ -853,7 +853,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         float spill = exp(-max(sd, 0.0) / (3.0 * sc)) * 0.30 + exp(-max(sd, 0.0) / (9.0 * sc)) * 0.10;
         float e = lit * (1.0 + 0.6 * top + 0.3 * kick);
         acc += e * (c * (body * (0.55 + 0.45 * inner) + spill) + float3(1.0, 1.0, 1.0) * body * inner * inner * 0.25);
-        if (db == 0 && ds == 0) acc += (1.0 - lit) * body * c * 0.05;
+        if (db == 0 && ds == 0) acc += (1.0 - lit) * body * c * 0.025;
       }
     }
     glow = acc * 0.7;
