@@ -39,7 +39,8 @@ function valueOf(flag) { const i = args.indexOf(flag); return i >= 0 ? args[i + 
 const status = new Status();
 const history = [];
 let audioStop = null;
-let audioDevice = DEFAULT_DEVICE;
+let audioDevice = prefs.get().vibeDevice || DEFAULT_DEVICE;   // /vibe device <name> is remembered
+const deviceLabel = d => d === 'loopback' ? 'speakers' : d;
 const PRESETS = [null, null, 'bloom', 'ripple', null, 'matrix', null, null, 'warp', null, 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring'];   // glow looks; index = shader preset id (null = removed look, ids stay stable)
 status.preset = PRESETS.indexOf(prefs.get().vibePreset); if (status.preset < 0) status.preset = 2;   // unknown/removed look: bloom
 ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/quit': [] });
@@ -143,7 +144,7 @@ In the conversation:
   /propose                lead AI suggests decisions; you pick which to accept
   /brief                  show the brief · /tokens token use per AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
-  /vibe [on|off] [device] react to computer audio in the equalizer row (default: ${DEFAULT_DEVICE})
+  /vibe [on|off] [device] react to what your speakers play · /vibe device <input> picks an input (remembered; "speakers" resets)
   /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring   pick the glow's look · /vibe next cycles (saved)
   esc                     stop the AIs that are working`;
 }
@@ -597,7 +598,11 @@ async function handle(line) {
         const selectingDevice = first === 'device';
         if (first === 'on' || first === 'off') { mode = first; args = args.slice(first.length).trim(); }
         else if (selectingDevice) args = args.slice(first.length).trim();
-        if (args) audioDevice = args.replace(/^['"]|['"]$/g, '');
+        if (args) {
+          audioDevice = args.replace(/^['"]|['"]$/g, '');
+          if (/^(speakers?|loopback|default)$/i.test(audioDevice)) audioDevice = 'loopback';
+          prefs.set({ vibeDevice: audioDevice === 'loopback' ? undefined : audioDevice });
+        }
         const enable = mode ? mode === 'on' : (args || selectingDevice) ? true : !audioStop;
         if (!enable) {
           if (audioStop) audioStop();
@@ -612,14 +617,15 @@ async function handle(line) {
         if (status.vibe) status.setVibeEnabled(false);
         const glow = glowActive();                                  // inside the Windows Terminal jam profile: shader glow
         if (glow) try { const g = require('../lib/glow.cjs'); if (g.glowStale() || g.livePreset() !== status.preset) g.reloadGlow(status.preset); } catch {}   // pick up shader edits
-        status.log(dim(`  vibe on · ${audioDevice}${glow ? ' · shader glow' : ' · meter (for the glow: jam --setup-glow, then open the jam tab)'}`));
+        status.log(dim(`  vibe on · ${deviceLabel(audioDevice)}${glow ? ' · shader glow' : ' · meter (for the glow: jam --setup-glow, then open the jam tab)'}`));
         status.setVibeEnabled(true);
         if (status.setGlow) status.setGlow(glow);
         audioStop = startAudio({
           device: audioDevice,
           onFrame: frame => { status.setAudio(frame); },
           onInfo: info => {
-            if (info.ready) status.log(`  listening to ${info.device} (${info.mode})`);
+            if (info.ready) status.log(`  listening to ${info.device} (${info.mode === 'loopback' ? 'what it plays' : 'input'})`);
+            else if (info.info) status.log(dim(`  ${info.info} · /vibe device speakers resets`));
             else if (info.error) {
               if (audioStop) audioStop();
               audioStop = null;

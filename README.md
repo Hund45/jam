@@ -51,7 +51,7 @@ puts the shader in every tab, so `jam` glows wherever you start it, at the cost 
 ```
 /vibe on                 start (reacts to whatever your speakers play)
 /vibe <look>             switch look; /vibe next cycles
-/vibe device <name>      listen to a specific audio input
+/vibe device <name>      listen to a specific audio input (remembered; /vibe device speakers resets)
 /vibe off                stop
 ```
 
