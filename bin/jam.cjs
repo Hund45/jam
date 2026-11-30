@@ -705,7 +705,22 @@ async function start() {
   const exp = S.meta.members.filter(m => AIS[m].experimental);
   console.log(`\n  ${bold('jam')} ${dim('· full access · ' + S.meta.cwd)}`);
   console.log(`  ${dim('in:')} ${S.meta.members.map(tag).join(dim(', '))} ${dim('· lead: ' + S.meta.lead + ' · @name, @all, /deep, /debate, /help')}`);
-  if (RESUME || S.events.length) console.log(dim(`  resumed ${S.id} · ${S.events.length} events`));
+  if (RESUME || S.events.length) {
+    console.log(dim(`  resumed ${S.id} · ${S.events.length} events`));
+    // Replay the last few messages so you see where you left off (long replies are cut to their last lines).
+    const recent = S.events.filter(e => (e.kind === 'user' && !/^\(asked for/.test(e.text || '')) || e.kind === 'reply').slice(-8);
+    if (recent.length) {
+      console.log('\n' + dim('  ── where you left off ' + '─'.repeat(30)));
+      for (const e of recent) {
+        if (e.kind === 'user') { console.log('\n' + dim('› ' + (e.text || '').trim().replace(/\n/g, '\n  '))); continue; }
+        const who = AIS[e.ai] ? `${rgb(meta(e.ai).color, '●')} ${bold(tag(e.ai))}` : `● ${bold(String(e.ai))}`;
+        console.log(`\n ${who}  ${dim(e.mode && e.mode !== 'quick' ? e.mode : '')}`);
+        const lines = ui.render((e.text || '').trim()).split('\n');
+        console.log(lines.length > 30 ? dim('  … (' + (lines.length - 30) + ' lines above)') + '\n' + lines.slice(-30).join('\n') : lines.join('\n'));
+      }
+      console.log('\n' + dim('  ── now ' + '─'.repeat(44)));
+    }
+  }
   for (const m of exp) console.log(dim(`  note: ${m} is experimental (${AIS[m].experimental})`));
   console.log('');
 
