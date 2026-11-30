@@ -20,8 +20,8 @@ cbuffer PixelShaderSettings {
 #define TOL      (2.5 / 255.0)
 #define STRENGTH 0.40            // overall glow: calm by default
 
-// G = 3 + 16 * preset (0 calm, 1 aurora, 2 bloom, 3 ripple, 4 crt, 5 matrix): jam's cells always have G & 15 == 3.
-bool isTag(float c) { uint g = (uint)round(c * 255.0); return (g & 15u) == 3u && g < 112u; }
+// G = 3 + 16 * preset (0 calm, 1 aurora, 2 bloom, 3 ripple, 4 crt, 5 matrix, 6 tunnel, 7 plasma, 8 warp, 9 fractal, 10 lava): jam's cells always have G & 15 == 3.
+bool isTag(float c) { uint g = (uint)round(c * 255.0); return (g & 15u) == 3u && g < 176u; }
 float presetOf(float3 c) { return (float)((uint)round(c.g * 255.0) >> 4); }
 bool isData(float3 c) { return isTag(c.g) && c.b > 239.5 / 255.0 && c.b < 251.5 / 255.0; }
 bool isMarker(float3 c) { return isTag(c.g) && abs(c.b - 238.0 / 255.0) < TOL; }
@@ -273,6 +273,62 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       glow += rc * (ring * 1.6 + fill) * amp;
     }
     glow += palette(0.08) * bass * bass * exp(-h / 0.12) * 0.5;
+  }
+  // ---- 6..10: pure time effects (no audio yet), behind the text like the others ------------------------------
+  float2 cuv = float2((tex.x - 0.5) * aspect, 0.5 - tex.y);    // centred, aspect-correct, y up
+  if (preset == 6.0) {
+    // tunnel: flying down an endless glowing tube; rings of light rush past, the tube slowly twists.
+    float r = length(cuv), a = atan2(cuv.y, cuv.x);
+    float depth = 0.25 / max(r, 0.02) + Time * 0.6;
+    float tw = a / 6.28318 + Time * 0.03 + 0.15 * sin(depth * 0.3);
+    float rings = pow(0.5 + 0.5 * cos(depth * 6.28318), 6.0);
+    float ribs = pow(0.5 + 0.5 * cos(tw * 6.28318 * 8.0), 10.0);
+    float fog = smoothstep(0.0, 0.35, r);                      // the far end fades into darkness
+    glow = palette(frac(depth * 0.05)) * (rings * 0.9 + ribs * 0.5 + 0.12) * fog * 1.6;
+  } else if (preset == 7.0) {
+    // plasma: the classic demo-scene plasma, slow and soft.
+    float2 p = cuv * 3.0;
+    float v = sin(p.x + Time * 0.5) + sin(p.y * 1.3 - Time * 0.4) + sin((p.x + p.y) * 0.7 + Time * 0.3)
+            + sin(length(p + float2(sin(Time * 0.2) * 2.0, cos(Time * 0.25) * 2.0)) * 1.5);
+    glow = palette(frac(v * 0.125 + 0.5 + Time * 0.02)) * (0.55 + 0.25 * sin(v * 1.5)) * 1.2;
+  } else if (preset == 8.0) {
+    // warp: three layers of stars streaking out of the centre, hyperspace style.
+    [unroll] for (int L = 0; L < 3; L++) {
+      float z = frac(Time * 0.25 + L / 3.0);                   // each layer cycles from far to near
+      float sc = lerp(18.0, 1.5, z);
+      float2 g = cuv * sc + L * 7.31;
+      float2 id = floor(g), f = frac(g) - 0.5;
+      float2 o = float2(hash(id), hash(id + 3.7)) - 0.5;
+      float d = length(f - o * 0.7);
+      float star = smoothstep(0.08 * (0.3 + z), 0.0, d) * step(0.55, hash(id + L));
+      float fade = smoothstep(0.0, 0.3, z) * smoothstep(1.0, 0.8, z);
+      glow += lerp(float3(0.6, 0.7, 1.0), palette(hash(id * 1.7)), 0.4) * star * fade * 2.0;
+    }
+    glow += float3(0.15, 0.2, 0.4) * exp(-length(cuv) * 4.0) * 0.6;   // faint glow at the vanishing point
+  } else if (preset == 9.0) {
+    // fractal: a slowly morphing Julia set with smooth colouring.
+    float2 z = cuv * 2.4;
+    float2 c = float2(-0.745, 0.11) + 0.06 * float2(cos(Time * 0.07), sin(Time * 0.05));
+    float it = 0.0;
+    [loop] for (int n = 0; n < 64; n++) {
+      z = float2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+      if (dot(z, z) > 16.0) break;
+      it += 1.0;
+    }
+    float sm = it < 64.0 ? it - log2(log2(dot(z, z))) + 4.0 : 0.0;
+    glow = it < 64.0 ? palette(frac(sm * 0.03 + Time * 0.015)) * saturate(sm / 30.0) * 1.3 : 0.0;
+  } else if (preset == 10.0) {
+    // lava: soft metaballs drifting and merging, lit from inside.
+    float field = 0.0;
+    [unroll] for (int m2 = 0; m2 < 7; m2++) {
+      float sd = m2 * 1.37;
+      float2 c = float2(sin(Time * (0.11 + 0.02 * m2) + sd) * 0.7 * aspect * 0.5, sin(Time * (0.07 + 0.015 * m2) + sd * 2.1) * 0.38);
+      float rr = 0.09 + 0.04 * sin(sd * 3.0);
+      field += rr * rr / max(dot(cuv - c, cuv - c), 1e-4);
+    }
+    float blob = smoothstep(0.9, 1.4, field);
+    float rim = smoothstep(0.55, 0.9, field) * (1.0 - blob);
+    glow = lerp(palette(0.05), palette(0.25), saturate(field - 1.0)) * blob * 0.9 + palette(0.1) * rim * 0.5;
   }
   if (preset >= 1.0) {
     glow *= STRENGTH * mask;
