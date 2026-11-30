@@ -204,11 +204,18 @@ function markerLine(kind = 'on') {
 // Windows Terminal OSC 11 changes its default background and repaints the whole shader surface.
 // Do not use it as a live audio transport; the footer's single data row carries the signal cheaply.
 
+// The short status lines ("Checking X.") each AI wrote during its turn: shown live in the footer, then printed as a
+// dim block inside that AI's answer, so they stay with the AI that wrote them.
+const turnSays = {};
+const sayBlock = (ai, says) => says.map(s => `   ${rgb(meta(ai).color, '▸')} ${dim(s)}`).join('\n');
+
 function printAnswer(ai, text, label) {
   status.log(markerLine());
   const u = lastUsage[ai];
   const tok = u ? ` · ${fmtK(real(u))} tokens (${fmtK(Math.max(0, u.in - u.cached))} new in · ${fmtK(u.out)} out)` : '';
   status.log(` ${rgb(meta(ai).color, '●')} ${bold(tag(ai))}  ${dim(modelOf(ai) + (label ? ' · ' + label : '') + tok)}`);
+  if (turnSays[ai]?.length) status.log(sayBlock(ai, turnSays[ai]));
+  delete turnSays[ai];
   status.log('');
   const m = markerLine();
   const body = ui.render(text.trim());
@@ -219,19 +226,27 @@ function printAnswer(ai, text, label) {
 async function runJob(j, { hold = false, handles }) {
   status.start(j.ai, j.effort ? { ...meta(j.ai), label: `${meta(j.ai).label} · ${j.effort}` } : meta(j.ai));
   const bar = rgb(meta(j.ai).color, '│');
-  let lastAt = Date.now(), lastLine = 'started';
+  let lastAt = Date.now(), lastLine = 'started', lastSay = '';
+  const says = turnSays[j.ai] = [];
+  const live = step => status.activity(j.ai, (lastSay ? '▸ ' + lastSay + (step ? '  ·  ' : '') : '') + (step || ''));
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => {
     lastAt = Date.now();
-    if (ev.kind === 'say') {        // a message mid-turn (e.g. "open this link"): show it now, readable, not when the turn ends
-      lastLine = ev.text.trim().split('\n')[0];
+    if (ev.kind === 'say') {
       const t = ev.text.trim();
-      if (!t.includes('\n') && t.length <= 160) { status.log(`  ${bar} ${rgb(meta(j.ai).color, j.ai.padEnd(7) + '▸')} ${t}`); return; }   // a status line
+      lastLine = t.split('\n')[0];
+      if (!t.includes('\n') && t.length <= 160) {                  // a status line: live in the footer, kept for the answer
+        says.push(t); lastSay = t;
+        if (!live('')) status.log(`  ${bar} ${rgb(meta(j.ai).color, j.ai.padEnd(7) + '▸')} ${t}`);   // no footer: inline
+        return;
+      }
+      // a real message mid-turn (e.g. "open this link, enter code X"): it can't wait for the answer, show it now
       status.log(`  ${bar} ${bold(tag(j.ai))} ${dim('(while working)')}`);
       status.log(ui.render(t).split('\n').map(l => `  ${bar} ${l}`).join('\n'));
       return;
     }
     lastLine = ev.text;
-    status.log(`  ${bar} ${dim(j.ai.padEnd(7) + ev.text)}`); watchWrite(j.ai, ev.text);
+    watchWrite(j.ai, ev.text);
+    if (!live(ev.text)) status.log(`  ${bar} ${dim(j.ai.padEnd(7) + ev.text)}`);   // tool steps: footer only
   } });
   // Quiet for a minute: say so, so a turn that waits on something (or hangs) never looks like nothing is happening.
   const quiet = setInterval(() => {
@@ -245,6 +260,7 @@ async function runJob(j, { hold = false, handles }) {
   noteModel(j.ai, r);
   addTokens(j.ai, r.usage);
   status.set(j.ai, r.ok ? (hold ? 'held' : 'done') : r.cancelled ? 'stopped' : 'failed');
+  if (!r.ok && turnSays[j.ai]?.length) { status.log(dim(`  ${j.ai} got this far:`) + '\n' + sayBlock(j.ai, turnSays[j.ai])); delete turnSays[j.ai]; }   // no answer: still show its steps
   if (!hold && r.ok && j.onDone) j.onDone(r);
   if (!r.ok && !r.cancelled) {
     if (r.limited) {
