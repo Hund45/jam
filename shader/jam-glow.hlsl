@@ -858,6 +858,48 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     }
     glow = acc * 0.7;
   }
+  if (preset == 22.0) {
+    // neon: a mirrored neon sound wave across the middle of the screen. Thin glowing lines (one every 6 px) reach up
+    // and down from the centre line as tall as their band is loud, coloured orange > pink > violet > blue > cyan from
+    // left to right, over a soft halo; loud lines get a bright tip; a few sparks twinkle around the wave (hats make
+    // them flash); a faint coloured haze lies on the floor.
+    float sc = max(Scale, 1.0), spc = 6.0 * sc;
+    float li = floor(pos.x / spc), lx = (li + 0.5) * spc, dx = abs(pos.x - lx);
+    float xf = saturate(lx / Resolution.x);
+    float3 s0 = shaderTexture.SampleLevel(samplerState, float2(xf, rowY), 0).rgb;
+    float3 s1 = shaderTexture.SampleLevel(samplerState, float2(saturate(tex.x), rowY), 0).rgb;
+    float lv = isData(s0) ? s0.r : 0.25 + 0.15 * sin(Time * 0.8 + xf * 9.0);
+    float env = isData(s1) ? s1.r : 0.25 + 0.15 * sin(Time * 0.8 + tex.x * 9.0);
+    float nH = 9.0;
+    if (kind == 1.0 && cw0 > 0.0) {
+      float3 c7 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 7.5 * px.x, rowY), 0).rgb;
+      if (isSig(c7)) nH = c7.r * 255.0 * 0.008;
+    }
+    float pH2 = exp(-nH * 10.0);
+    static const float3 RB[5] = { float3(1.0, 0.55, 0.10), float3(1.0, 0.12, 0.55), float3(0.55, 0.20, 1.0), float3(0.20, 0.45, 1.0), float3(0.20, 0.95, 1.0) };
+    float rt = xf * 4.0; int ri = min((int)rt, 3);
+    float3 c = lerp(RB[ri], RB[ri + 1], smoothstep(0.0, 1.0, rt - ri));
+    float ends = smoothstep(0.0, 0.06, xf) * smoothstep(1.0, 0.94, xf);
+    float Hmax = Resolution.y * 0.28, cy = Resolution.y * 0.5, dy = abs(pos.y - cy);
+    float H = Hmax * (0.025 + lv * (0.5 + 0.5 * hash(float2(li, 5.3)))) * (0.3 + 0.7 * ends);
+    float core = exp(-dx * dx / (0.55 * sc * sc));
+    float along = 1.0 - smoothstep(H * 0.8, H, dy);
+    float lineI = core * along * (0.45 + 0.55 * exp(-dy / max(H, 1.0)));
+    float tip = exp(-(dx * dx + (dy - H) * (dy - H)) / (5.0 * sc * sc)) * smoothstep(0.35, 0.75, lv);
+    float Henv = Hmax * (0.05 + 0.5 * env) * (0.3 + 0.7 * smoothstep(0.0, 0.06, tex.x) * smoothstep(1.0, 0.94, tex.x));
+    float3 cE = lerp(RB[min((int)(tex.x * 4.0), 3)], RB[min((int)(tex.x * 4.0), 3) + 1], smoothstep(0.0, 1.0, tex.x * 4.0 - min((int)(tex.x * 4.0), 3)));
+    float halo = exp(-dy / max(Henv * 0.7, 1.0)) * (0.06 + 0.22 * env);
+    glow = c * lineI * (1.1 + 0.3 * kick) + cE * halo + lerp(c, float3(1, 1, 1), 0.6) * tip * 0.9;
+    // sparks: one per lucky cell near the wave, a pixel or two, twinkling
+    float2 sg = pos.xy / (16.0 * sc), scl = floor(sg);
+    float2 sp2 = (float2(hash(scl + 1.7), hash(scl + 8.3)) * 0.7 + 0.15) * 16.0 * sc;
+    float sd2 = length(pos.xy - scl * 16.0 * sc - sp2);
+    float near = exp(-abs((scl.y + 0.5) * 16.0 * sc - cy) / (Hmax * 0.7));
+    float tw2 = 0.5 + 0.5 * sin(Time * (1.5 + 2.0 * hash(scl + 4.4)) + hash(scl) * 30.0);
+    glow += cE * step(0.9, hash(scl + 2.2)) * exp(-sd2 * sd2 / (1.2 * sc * sc)) * tw2 * near * (0.35 + 1.0 * pH2) * (0.3 + env);
+    // the floor: a faint coloured haze along the bottom, brighter where the wave above is loud
+    glow += cE * exp(-(Resolution.y - pos.y) / (Resolution.y * 0.12)) * 0.06 * (0.3 + env);
+  }
   if (preset >= 1.0) {
     glow *= STRENGTH * mask;
     glow += (hash(pos.xy + frac(Time) * 61.0) - 0.5) / 255.0 * step(0.002, dot(glow, 1.0));
