@@ -4,7 +4,7 @@
 Check a machine with `jam --doctor`.
 
 One terminal, one conversation, several AI CLIs, each with its **full native powers**: own tools, MCP servers
-(TouchDesigner too), instructions and memory, no approval prompts (Claude bypassPermissions, Codex from its own
+, instructions and memory, no approval prompts (Claude bypassPermissions, Codex from its own
 full-access config, agy yolo). One safety net: `lib/guard.cjs` (Claude PreToolUse hook) blocks wiping drives,
 system folders or the whole user folder; Windows already protects System32 without admin rights. Codex and agy have
 no hook, only the prompt rule. `@all`, `/deep` and `/debate` ask the AIs not to edit (two writers at once). Installed with `npm link` (command `jam`, shim in `%APPDATA%\npm`).
