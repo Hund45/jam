@@ -101,13 +101,22 @@ float3 cellBg(float2 uv, float top, float rowH, float cwT, float2 px, float3 bgc
   float3 c1 = tsamp(float2(x0 + cwT - 0.75 * px.x, y0 + 0.75 * px.y), bgc);
   float3 c2 = tsamp(float2(x0 + 0.75 * px.x, y0 + rowH - 0.75 * px.y), bgc);
   float3 c3 = tsamp(float2(x0 + cwT - 0.75 * px.x, y0 + rowH - 0.75 * px.y), bgc);
-  // two corners that agree win (a letter rarely touches both); otherwise the darkest
-  if (distance(c0, c1) < 0.01 || distance(c0, c2) < 0.01 || distance(c0, c3) < 0.01) return c0;
-  if (distance(c1, c2) < 0.01 || distance(c1, c3) < 0.01) return c1;
-  if (distance(c2, c3) < 0.01) return c2;
-  float3 m = dot(c0, 1.0) < dot(c1, 1.0) ? c0 : c1;
-  m = dot(m, 1.0) < dot(c2, 1.0) ? m : c2;
-  return dot(m, 1.0) < dot(c3, 1.0) ? m : c3;
+  // the darkest corner that another corner agrees with (a glyph can cover two corners, e.g. a half-block bar,
+  // but in a dark theme it is brighter than the background); no agreement: the darkest corner
+  float3 m = c0; float best = 9.0, any = 9.0;
+  float l0 = dot(c0, 1.0), l1 = dot(c1, 1.0), l2 = dot(c2, 1.0), l3 = dot(c3, 1.0);
+  bool g0 = distance(c0, c1) < 0.01 || distance(c0, c2) < 0.01 || distance(c0, c3) < 0.01;
+  bool g1 = distance(c1, c0) < 0.01 || distance(c1, c2) < 0.01 || distance(c1, c3) < 0.01;
+  bool g2 = distance(c2, c0) < 0.01 || distance(c2, c1) < 0.01 || distance(c2, c3) < 0.01;
+  bool g3 = distance(c3, c0) < 0.01 || distance(c3, c1) < 0.01 || distance(c3, c2) < 0.01;
+  if (g0 && l0 < best) { best = l0; m = c0; }
+  if (g1 && l1 < best) { best = l1; m = c1; }
+  if (g2 && l2 < best) { best = l2; m = c2; }
+  if (g3 && l3 < best) { best = l3; m = c3; }
+  if (best < 9.0) return m;
+  m = l0 < l1 ? c0 : c1;
+  m = dot(m, 1.0) < l2 ? m : c2;
+  return dot(m, 1.0) < l3 ? m : c3;
 }
 
 // Audio is carried by the hidden data row in jam's footer, so the shader does not
