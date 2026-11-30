@@ -13,6 +13,7 @@ const { startAudio, DEFAULT_DEVICE } = require('../lib/audio.cjs');
 
 const args = process.argv.slice(2);
 if (args.includes('--reload-glow')) { for (const l of require('../lib/glow.cjs').reloadGlow()) console.log('  ' + l); process.exit(0); }
+if (args.includes('--doctor') || args[0] === 'doctor') { require('../lib/doctor.cjs').doctor().then(c => process.exit(c)); return; }
 if (args.includes('--setup-glow')) { for (const l of require('../lib/glow.cjs').setupGlow()) console.log('  ' + l); process.exit(0); }
 if (args.includes('--plain')) ui.setPlain(true);
 if (args.includes('--debug-input')) process.env.JAM_DEBUG_INPUT = '1';
@@ -115,6 +116,7 @@ function HELP() {
   return `jam — one shared terminal conversation with several AIs (full access, like the native CLIs)
 
   jam                     pick who's in, then talk
+  jam --doctor            check this machine (AI CLIs, Windows Terminal, audio) and how to fix gaps
   jam --resume [id]       continue the last jam (or one by id prefix) · also: jam r
   jam sessions            list recent jams
   jam +claude +codex      skip the picker

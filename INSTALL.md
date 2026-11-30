@@ -1,0 +1,64 @@
+# Installing jam
+
+jam runs one shared terminal conversation with several AI command-line tools (Claude Code, Codex, Gemini via agy),
+plus optional audio-reactive visuals in Windows Terminal.
+
+**Platform:** Windows 10/11 only (audio capture uses WASAPI; the visuals use Windows Terminal's pixel shaders).
+
+## For people
+
+1. **Install the basics**
+   - [Node.js](https://nodejs.org) 18 or newer
+   - Git
+   - Windows Terminal (preinstalled on Windows 11; otherwise Microsoft Store or `winget install Microsoft.WindowsTerminal`)
+2. **Install at least one AI CLI and log in once** (each uses your own account and subscription):
+   - Claude Code: `npm i -g @anthropic-ai/claude-code`, then run `claude` and log in
+   - Codex: `npm i -g @openai/codex`, then run `codex` and log in
+   - Gemini (experimental): install `agy` and log in
+3. **Get jam**
+   ```
+   git clone https://github.com/Hund45/jam.git
+   cd jam
+   npm link
+   ```
+   `npm link` gives you the `jam` command. There are no npm dependencies.
+4. **Check**: `jam --doctor` lists what it found and tells you how to fix anything missing.
+5. **Visuals (optional)**: `jam --setup-glow`, then open a new Windows Terminal tab with the **jam** profile and type
+   `/vibe on` while music plays. `/vibe ring`, `/vibe bloom` and others pick a look; `/vibe off` stops.
+6. **Talk**: run `jam`, pick who's in (space, then enter), and type.
+
+### If something is off
+- **An AI CLI isn't found:** jam looks in the usual install folders and on PATH. If yours lives elsewhere, set
+  `JAM_CLAUDE_BIN`, `JAM_CODEX_BIN` or `JAM_AGY_BIN` to the full path of its `.exe`.
+- **No audio reaction:** jam captures what your speakers play by default. To pick another input:
+  `/vibe device <part of its name>`. `node lib/audio.cjs --list` shows the inputs.
+- **No visuals:** make sure you're in a tab with the **jam** profile, not a plain PowerShell tab. The first tab after
+  changing looks may take a second to compile the shader.
+
+### Know before you use it
+The AIs run with **full access**, like their own CLIs in "no approval" mode: they can read, write and run commands in
+the folder you start jam in. The only safety net is a guard that blocks wiping drives, system folders or your whole
+user folder (Claude only). Start jam in a project folder, not your home folder.
+
+## For AI agents installing jam for a user
+
+Follow these steps exactly and report the output of the last one to the user.
+
+1. Confirm the platform is Windows (`$env:OS` is `Windows_NT`). If not, stop and tell the user that jam needs Windows.
+2. Confirm `node --version` is 18 or newer and that `git` works. If not, ask the user to install them. Do not install
+   system software without their OK.
+3. Clone and link (pick a folder the user agrees to, e.g. their projects folder):
+   ```
+   git clone https://github.com/Hund45/jam.git
+   cd jam
+   npm link
+   ```
+4. Run `jam --doctor`. Exit code 0 means ready.
+   - For each ✗ line, show the fix it prints to the user.
+   - **Logging in to an AI CLI is interactive.** The user must do it themselves in their own terminal (`claude`,
+     `codex`). Never ask for or handle their credentials.
+5. Only if the user wants the visuals: run `jam --setup-glow`. It adds a "jam" profile to Windows Terminal's
+   `settings.json`; it doesn't change other profiles. Then tell the user to open a new tab with that profile.
+6. Run the tests to confirm the checkout works: `node test/drums.test.cjs` should print `drums ok`.
+
+Don't edit the user's AI CLI configs, and don't push anything to GitHub on their behalf.
