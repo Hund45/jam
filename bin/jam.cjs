@@ -15,11 +15,17 @@ const args = process.argv.slice(2);
 if (args.includes('--reload-glow')) { for (const l of require('../lib/glow.cjs').reloadGlow()) console.log('  ' + l); process.exit(0); }
 if (args.includes('--doctor') || args[0] === 'doctor') { require('../lib/doctor.cjs').doctor().then(c => process.exit(c)); return; }
 if (args.includes('--setup-glow')) { for (const l of require('../lib/glow.cjs').setupGlow({ allTabs: args.includes('--all-tabs'), startDir: valueOf('--start-dir') ? path.resolve(valueOf('--start-dir')) : '' })) console.log('  ' + l); process.exit(0); }
+if (args.includes('--remove-glow')) { for (const l of require('../lib/glow.cjs').removeGlow()) console.log('  ' + l); process.exit(0); }
 if (args.includes('--plain')) ui.setPlain(true);
 if (args.includes('--debug-input')) process.env.JAM_DEBUG_INPUT = '1';
 if (args.includes('-h') || args.includes('--help')) { console.log(HELP()); process.exit(0); }
 const cwdArg = valueOf('--cwd');
-const CWD = path.resolve(cwdArg || process.cwd());
+// The AIs get full access to the folder jam starts in. Started plainly in the home folder (a fresh terminal), jam
+// moves to ~/jam-projects instead of handing them the whole user folder; --cwd ~ still works if you really mean it.
+const HOME = require('os').homedir();
+const HOME_NOTE = !cwdArg && path.resolve(process.cwd()).toLowerCase() === path.resolve(HOME).toLowerCase();
+const CWD = HOME_NOTE ? path.join(HOME, 'jam-projects') : path.resolve(cwdArg || process.cwd());
+if (HOME_NOTE) fs.mkdirSync(CWD, { recursive: true });
 const withArg = [...(valueOf('--with') || '').split(','), ...args.filter(a => a.startsWith('+')).map(a => a.slice(1))].filter(Boolean);
 const resumeFlag = args.findIndex(a => a === '--resume' || a === '-r');
 const RESUME = args[0] === 'r' || args[0] === 'resume' || resumeFlag >= 0;
@@ -120,12 +126,14 @@ function HELP() {
   jam --resume [id]       continue the last jam (or one by id prefix) · also: jam r
   jam sessions            list recent jams
   jam +claude +codex      skip the picker
-  jam --cwd <dir>         folder the AIs look at (default: current folder)
+  jam --cwd <dir>         folder the AIs work in (default: current folder; ~/jam-projects instead of your home folder)
+  jam --setup-glow        add the "jam" Windows Terminal profile for /vibe (--all-tabs: every tab; --start-dir <dir>)
+  jam --remove-glow       take the jam profile and shader back out of Windows Terminal
   jam --plain             no colours or animation
   jam --debug-input       log raw keystrokes to ~/.jam/input-debug.log (for prompt bugs)
 
 In the conversation:
-  <message>               goes to every AI in this jam
+  <message>               goes to the lead AI
   @codex <message>        goes only to codex · @all is an alias for everyone
   /deep <question>        blind round: everyone answers alone, reveal, then one discussion round
   /debate <topic>         two AIs argue it out, picking their own positions; type to step in, esc = pause
@@ -717,6 +725,7 @@ async function start() {
   const exp = S.meta.members.filter(m => AIS[m].experimental);
   console.log(`\n  ${bold('jam')} ${dim('· full access · ' + S.meta.cwd)}`);
   console.log(`  ${dim('in:')} ${S.meta.members.map(tag).join(dim(', '))} ${dim('· lead: ' + S.meta.lead + ' · @name, @all, /deep, /debate, /help')}`);
+  if (HOME_NOTE && !RESUME && !S.events.length) console.log(dim('  you started in your home folder, so the AIs work in jam-projects instead (jam --cwd <dir> to choose)'));
   if (RESUME || S.events.length) {
     console.log(dim(`  resumed ${S.id} · ${S.events.length} events`));
     // Replay the last few messages so you see where you left off (long replies are cut to their last lines).

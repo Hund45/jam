@@ -16,8 +16,9 @@ jam                  pick who's in (space toggles, enter starts; r resumes the l
 jam +claude +codex   skip the picker
 jam --resume [id]    continue the last jam (or: jam r)
 jam sessions         list recent jams
-jam --cwd <dir>      folder the AIs work in (default: the current folder)
+jam --cwd <dir>      folder the AIs work in (default: the current folder; jam-projects instead of your home folder)
 jam --doctor         check this machine and how to fix gaps
+jam --setup-glow     add the jam profile to Windows Terminal (--remove-glow takes it out again)
 jam --plain          no colours or animation
 ```
 
@@ -36,6 +37,8 @@ jam --plain          no colours or animation
 | `/color <user\|claude\|codex\|gemini> <#rrggbb>` | your colours (saved) |
 | `esc` | stops the working AIs |
 | `/quit` | leave (the jam is saved; resume it later) |
+
+**Quota:** a plain message uses only the lead AI. `@all`, `/deep` and `/debate` use every AI in the jam.
 
 **While the AIs work:** the input box stays at the bottom. Press Enter to queue a message, and use ↑/↓ for history.
 Multi-line paste works. Every answer shows the model and its token count.
@@ -61,11 +64,17 @@ puts the shader in every tab, so `jam` glows wherever you start it, at the cost 
 The audio is split into kick, snare, hi-hat and bass line, so different parts of a look react to different parts
 of the music. Your prompt box always stays clean and readable.
 
+**Audio privacy:** jam reads frequency levels of what your speakers play, live and in memory, only for the visuals.
+Nothing is recorded, saved or sent anywhere.
+
+**Flashing:** some looks (`glitch`, the kick flashes in others) flicker with the beat. If flashing light bothers you,
+use calm looks like `bloom` or `eq`, or leave `/vibe` off.
+
 ## Safety
 
 The AIs run with **full access**, like their own CLIs in "no approval" mode, because a background turn can't stop
-to ask you. They can read, write and run commands in the jam's folder. Start jam in a project folder, not your
-home folder.
+to ask you. They can read, write and run commands in the jam's folder. Start jam in a project folder; started in
+your home folder, jam moves to `~/jam-projects` instead (`--cwd` overrides).
 
 One safety net: a guard (`lib/guard.cjs`) blocks commands that would wipe drives, system folders or your whole user
 folder. It hooks into Claude; Codex and Gemini get the same rule in their prompt only.

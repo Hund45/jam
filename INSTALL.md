@@ -29,7 +29,14 @@ plus optional audio-reactive visuals in Windows Terminal.
    shader, which costs a moment and a little GPU).
    The jam tab starts in `%USERPROFILE%\jam-projects` (created for you), because the AIs get full access to the
    folder they start in. To use another folder: `jam --setup-glow --start-dir <folder>`.
-6. **Talk**: run `jam`, pick who's in (space, then enter), and type.
+6. **Talk**: run `jam`, pick who's in (space, then enter), and type. A plain message goes to the lead AI only;
+   `@all`, `/deep` and `/debate` ask everyone, which uses each AI's quota. `/tokens` shows what you've used.
+
+**Update:** `git pull` in the jam folder. That's all: `npm link` points at the folder.
+
+**Remove:** `jam --remove-glow` takes the jam profile and shader back out of Windows Terminal (other settings stay),
+then `npm unlink -g jam` and delete the jam folder. Your `jam-projects` folder and saved jams (`%USERPROFILE%\.jam`)
+are left for you to keep or delete.
 
 ### If something is off
 - **An AI CLI isn't found:** jam looks in the usual install folders and on PATH. If yours lives elsewhere, set
@@ -42,7 +49,13 @@ plus optional audio-reactive visuals in Windows Terminal.
 ### Know before you use it
 The AIs run with **full access**, like their own CLIs in "no approval" mode: they can read, write and run commands in
 the folder you start jam in. The only safety net is a guard that blocks wiping drives, system folders or your whole
-user folder (Claude only). Start jam in a project folder, not your home folder.
+user folder (Claude only). Start jam in a project folder: if you start it in your home folder, it moves to
+`jam-projects` instead (`--cwd` overrides).
+
+- **Audio:** `/vibe` reads frequency levels of what your speakers play, live and in memory, only to drive the visuals.
+  Nothing is recorded, saved or sent anywhere. (The capture helper is compiled once into `%TEMP%`.)
+- **Flashing:** some looks (`glitch`, the kick flashes in others) flicker with the beat. If flashing light bothers
+  you, stick to calm looks like `bloom` or `eq`, or leave `/vibe` off.
 
 ## For AI agents installing jam for a user
 
@@ -78,5 +91,7 @@ Follow these steps exactly and report the output of the last one to the user.
    `settings.json` and doesn't change other profiles, except that (b) adds the shader to the defaults. Afterwards,
    tell the user to open a new tab with the **jam** profile, play music and type `/vibe on`.
 6. Run the tests to confirm the checkout works: `node test/drums.test.cjs` should print `drums ok`.
+7. Tell the user: run `jam` in a project folder (from the home folder it uses `jam-projects`); update with `git pull`
+   in the jam folder; undo the Terminal changes with `jam --remove-glow`.
 
 Don't edit the user's AI CLI configs, and don't push anything to GitHub on their behalf.
