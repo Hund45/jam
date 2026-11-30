@@ -166,7 +166,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       su -= float2(0.6 * sin(T * 1.4 - uy * 0.42), 0.12 * sin(T * 2.2 - ux * 0.30 - uy * 0.55));
       tint = hue(frac(ux * 0.015 + uy * 0.04 - T * 0.08));
     } else if (preset == 17.0) {
-      // bounce: whole lines hop, one after another from the bottom up (done below, line by line)
+      // bounce: a hop ripples along each line from left to right; every line keeps to itself (own timing, no
+      // diagonal wave across lines). Done below, line by line.
       bounceL = 1.0;
     } else if (preset == 18.0) {
       // jelly: every letter squashes and stretches around its own middle; zero at the cell edges, so no seams
@@ -260,7 +261,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float3 best = bgc; float bestD = -1.0, bestH = 0.0;
       [unroll] for (int mm = -1; mm <= 1; mm++) {
         float m = floor(uy) + mm;
-        float p = frac(T * 0.3 - m * 0.06);
+        float p = frac(T * 0.3 - ux * 0.022 + hash(float2(m, 9.1)));
         float hp = p < 0.25 ? sin(p / 0.25 * 3.14159) : 0.0;
         hp = hp * hp * 0.35 * smoothstep(fixN, fixN + 1.5, m + 0.5);
         float sy = uy - hp;
