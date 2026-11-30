@@ -165,7 +165,8 @@ function framing(ai, mode) {
   return `[jam] You are ${meta(ai).name} in a jam: one shared terminal conversation between the user and several AIs (also in: ${others}).
 You have your full normal tools, MCP servers and instructions, exactly as in your own CLI, and nothing asks for approval. Working folder: ${S.meta.cwd}. Do whatever the task needs; just never wipe drives, system folders or the whole user folder.
 Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conversation routine quick and silent: the user wants a fast, fluid conversation.
-Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.
+If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
@@ -216,9 +217,27 @@ function printAnswer(ai, text, label) {
 // One AI turn with live activity in the footer. handles: an array or Set that esc-to-stop cancels.
 async function runJob(j, { hold = false, handles }) {
   status.start(j.ai, j.effort ? { ...meta(j.ai), label: `${meta(j.ai).label} · ${j.effort}` } : meta(j.ai));
-  const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => { status.log(`  ${rgb(meta(j.ai).color, '│')} ${dim(j.ai.padEnd(7) + ev.text)}`); watchWrite(j.ai, ev.text); } });
+  const bar = rgb(meta(j.ai).color, '│');
+  let lastAt = Date.now(), lastLine = 'started';
+  const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => {
+    lastAt = Date.now();
+    if (ev.kind === 'say') {        // a message mid-turn (e.g. "open this link"): show it now, readable, not when the turn ends
+      lastLine = ev.text.trim().split('\n')[0];
+      status.log(`  ${bar} ${bold(tag(j.ai))} ${dim('(while working)')}`);
+      status.log(ui.render(ev.text.trim()).split('\n').map(l => `  ${bar} ${l}`).join('\n'));
+      return;
+    }
+    lastLine = ev.text;
+    status.log(`  ${bar} ${dim(j.ai.padEnd(7) + ev.text)}`); watchWrite(j.ai, ev.text);
+  } });
+  // Quiet for a minute: say so, so a turn that waits on something (or hangs) never looks like nothing is happening.
+  const quiet = setInterval(() => {
+    const m = Math.floor((Date.now() - lastAt) / 60000);
+    if (m >= 1 && (Date.now() - lastAt) % 60000 < 15000) status.log(dim(`  ${j.ai} still working, quiet for ${m} min · last: ${lastLine.slice(0, 70)} · esc stops`));
+  }, 15000);
   if (handles.add) handles.add(h); else handles.push(h);
   const r = await h.promise;
+  clearInterval(quiet);
   if (handles.delete) handles.delete(h);
   noteModel(j.ai, r);
   addTokens(j.ai, r.usage);
