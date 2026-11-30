@@ -288,16 +288,10 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float band = smoothstep(0.32, 0.5, abs(frac(f) - 0.5));
       bgv = 0.0;                                                    // text only: no background art
       tint = hue(frac(ux * 0.02 - T * 0.1));
-      // audio: the contour lines themselves multiply the text they cross with their colour, faintly all the time
-      // and flaring on every kick (age of the last kick from the data row: a smooth 60 Hz decay)
-      float flash = 0.0;
-      if (kind == 1.0 && cw0 > 0.0) {
-        float3 ac = shaderTexture.SampleLevel(samplerState, float2(cw0 * 1.5 * px.x, rowY), 0).rgb;
-        if (isAge(ac)) { float age = ac.r * 255.0 * 0.008; flash = exp(-age * 3.5) * (1.0 - exp(-age * 40.0)); }
-      }
-      float cline = smoothstep(0.38, 0.5, abs(frac(f) - 0.5));       // the slim contour lines
+      // the slowly morphing contour lines (invisible themselves) multiply the text they cross with their colour
+      float cline = smoothstep(0.38, 0.5, abs(frac(f) - 0.5));
       hitC = hue(frac(f * 0.25));
-      hitL = cline * (0.3 + 1.4 * flash);
+      hitL = cline * 0.6;
       
     } else if (preset == 15.0) {
       // ayahuasca: lines slide like a serpent; glowing vines with scales coil behind a faint woven pattern
