@@ -263,9 +263,12 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float age = rr == 0 ? age1 : age2, hh = hit - rr;
       if (age > 2.0) continue;
       float3 rc = lerp(hue(frac(hh * 0.618034 + 0.05)), 1.0, 0.15);
-      float ox = 0.5 + 0.6 * (hash(float2(hh, 2.7)) - 0.5);
-      float dist = length(float2((tex.x - ox) * aspect, h + 0.05));
-      float radius = 0.05 + 0.85 * aspect * (1.0 - exp(-age * 1.8));         // fast out, easing to a stop
+      // From the middle of the window; each hit starts slightly off-centre in a new direction (golden angle).
+      float th = hh * 2.39996;
+      float2 org = 0.10 * float2(cos(th), sin(th));
+      float dist = length(float2((tex.x - 0.5) * aspect, h - 0.5) - org);
+      float corner = length(float2(0.5 * aspect, 0.5));
+      float radius = 0.03 + 1.05 * corner * (1.0 - exp(-age * 1.8));        // fast out, easing to a stop
       float amp = exp(-age * 1.7) * (1.0 - exp(-age * 40.0));               // fades as it travels
       float width = 0.03 + 0.06 * age;
       float ring = exp(-pow((dist - radius) / width, 2.0));
@@ -306,17 +309,24 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     }
     glow += float3(0.15, 0.2, 0.4) * exp(-length(cuv) * 4.0) * 0.6;   // faint glow at the vanishing point
   } else if (preset == 9.0) {
-    // fractal: a slowly morphing Julia set with smooth colouring.
-    float2 z = cuv * 2.4;
-    float2 c = float2(-0.745, 0.11) + 0.06 * float2(cos(Time * 0.07), sin(Time * 0.05));
-    float it = 0.0;
-    [loop] for (int n = 0; n < 64; n++) {
+    // fractal: an endless zoom into the Mandelbrot set (Seahorse Valley). One dive lasts ~45 s and goes ~25 000x
+    // deep (about the limit of float precision), then cross-fades back to the start; the view turns slowly.
+    float cyc = Time / 45.0, k = frac(cyc);
+    float zoom = exp(-k * 10.0) * 1.6;
+    float rot = Time * 0.02, cr = cos(rot), sr = sin(rot);
+    float2 p = float2(cuv.x * cr - cuv.y * sr, cuv.x * sr + cuv.y * cr) * zoom;
+    float2 c = float2(-0.743643887, 0.131825904) + p;
+    float2 z = 0.0;
+    float it = 0.0, maxIt = 80.0 + 120.0 * k;                  // deeper = more detail needed
+    [loop] for (int n = 0; n < 200; n++) {
+      if (n >= maxIt) break;
       z = float2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
-      if (dot(z, z) > 16.0) break;
+      if (dot(z, z) > 256.0) break;
       it += 1.0;
     }
-    float sm = it < 64.0 ? it - log2(log2(dot(z, z))) + 4.0 : 0.0;
-    glow = it < 64.0 ? palette(frac(sm * 0.03 + Time * 0.015)) * saturate(sm / 30.0) * 1.3 : 0.0;
+    float sm = it < maxIt ? it - log2(log2(dot(z, z))) + 4.0 : 0.0;
+    float fade = smoothstep(0.0, 0.06, k) * smoothstep(1.0, 0.94, k);
+    glow = it < maxIt ? palette(frac(sm * 0.02 + Time * 0.01)) * (0.35 + 0.65 * saturate(sm / 60.0)) * 1.2 * fade : 0.0;
   } else if (preset == 10.0) {
     // lava: soft metaballs drifting and merging, lit from inside.
     float field = 0.0;
