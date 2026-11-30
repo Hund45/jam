@@ -29,8 +29,8 @@ plus optional audio-reactive visuals in Windows Terminal.
    shader, which costs a moment and a little GPU).
    The jam tab starts in `%USERPROFILE%\jam-projects` (created for you), because the AIs get full access to the
    folder they start in. To use another folder: `jam --setup-glow --start-dir <folder>`.
-6. **Talk**: run `jam`, pick who's in (space, then enter), and type. A plain message goes to the lead AI only;
-   `@all`, `/deep` and `/debate` ask everyone, which uses each AI's quota. `/tokens` shows what you've used.
+6. **Talk**: run `jam`, pick who's in (space, then enter), and type. A plain message goes to everyone in
+   the jam, and each answer uses that AI's quota. `@codex …` asks just one; `/tokens` shows what you've used.
 
 **Update:** `git pull` in the jam folder. That's all: `npm link` points at the folder.
 

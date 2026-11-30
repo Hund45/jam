@@ -26,7 +26,7 @@ jam --plain          no colours or animation
 
 | You type | What happens |
 |---|---|
-| a plain message | the lead AI answers |
+| a plain message | everyone in the jam answers |
 | `@codex …` | only Codex answers |
 | `@all …` | everyone answers (asked not to edit files at the same time) |
 | `/deep <question>` | blind round: each AI answers alone, then all answers are revealed and discussed once |
@@ -38,7 +38,8 @@ jam --plain          no colours or animation
 | `esc` | stops the working AIs |
 | `/quit` | leave (the jam is saved; resume it later) |
 
-**Quota:** a plain message uses only the lead AI. `@all`, `/deep` and `/debate` use every AI in the jam.
+**Quota:** every AI that answers uses its own quota, so a plain message costs one answer per AI in the jam. To save
+quota, write `@codex …` for a single AI, or narrow the jam with `/only codex`. `/tokens` shows what you've used.
 
 **While the AIs work:** the input box stays at the bottom. Press Enter to queue a message, and use ↑/↓ for history.
 Multi-line paste works. Every answer shows the model and its token count.

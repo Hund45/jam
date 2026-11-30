@@ -114,7 +114,7 @@ function labelFor(buf) {
     const n = w.slice(1).toLowerCase();
     if (n === 'all') ts.push(...ms); else if (AIS[n]) ts.push(n);
   }
-  const to = ts.length ? [...new Set(ts)] : [S.meta.lead];
+  const to = ts.length ? [...new Set(ts)] : [...ms];
   return { text: '→ ' + named(to), colors: to.map(a => meta(a).color), plain: '→ ' + to.join(', '), right };
 }
 
@@ -134,7 +134,7 @@ function HELP() {
   jam --debug-input       log raw keystrokes to ~/.jam/input-debug.log (for prompt bugs)
 
 In the conversation:
-  <message>               goes to the lead AI
+  <message>               goes to every AI in this jam (each answer uses its quota)
   @codex <message>        goes only to codex · @all is an alias for everyone
   /deep <question>        blind round: everyone answers alone, reveal, then one discussion round
   /debate <topic>         two AIs argue it out, picking their own positions; type to step in, esc = pause
