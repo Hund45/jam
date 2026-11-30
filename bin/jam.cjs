@@ -213,8 +213,11 @@ async function runJob(j, { hold = false, handles }) {
   status.set(j.ai, r.ok ? (hold ? 'held' : 'done') : r.cancelled ? 'stopped' : 'failed');
   if (!hold && r.ok && j.onDone) j.onDone(r);
   if (!r.ok && !r.cancelled) {
-    status.log(`  ${rgb([200, 120, 90], '✗')} ${tag(j.ai)} ${dim(r.error)}`);
-    if (r.limited) { usageMark(j.ai, r.error); status.log(dim(`    marked ${j.ai} as out of usage; /out ${j.ai} or wait for the reset`)); }
+    if (r.limited) {
+      usageMark(j.ai, r.error);
+      status.log(`  ${rgb([230, 150, 70], '✗')} ${tag(j.ai)} ${rgb([230, 150, 70], 'ran out of usage and will not answer')} ${dim('· ' + r.error)}`);
+      status.log(dim(`    /out ${j.ai}, or wait for the reset and send it again`));
+    } else status.log(`  ${rgb([200, 120, 90], '✗')} ${tag(j.ai)} ${dim(r.error)}`);
   }
   return { ...j, r };
 }
@@ -235,7 +238,7 @@ async function runMany(jobs, { hold = false, hint = '' } = {}) {
 
 async function usable(ais) {
   const checks = await Promise.all(ais.map(async ai => [ai, await usageCheck(ai)]));
-  for (const [ai, u] of checks) if (!u.go) console.log(`  ${tag(ai)} ${dim('skipped, no usage: ' + u.line)}`);
+  for (const [ai, u] of checks) if (!u.go) status.log(`  ${rgb([230, 150, 70], '✗')} ${tag(ai)} ${rgb([230, 150, 70], 'is out of usage and will not answer')} ${dim(u.line ? '· ' + u.line : '')}`);
   return checks.filter(([, u]) => u.go).map(([ai]) => ai);
 }
 
@@ -312,8 +315,13 @@ function waitBoard(since, ms) {                                    // resolves w
 
 async function quick(targets, text, { think = false, images = [] } = {}) {
   workStart();                                    // footer (and the glow's data row) back at once, not after the
+  const asked = targets;
   targets = await usable(targets);                // ~0.5-1 s usage check: the glow used to freeze right after Enter
-  if (!targets.length) { workEnd(); return; }
+  if (!targets.length) {                          // nobody can answer: say so loudly and keep the message (resume shows it)
+    S.add({ kind: 'user', text, to: asked, mode: 'unanswered', ...(images.length ? { images } : {}) });
+    status.log(`  ${rgb([230, 150, 70], 'nobody can answer right now')} ${dim('· your message is saved; send it again once usage is back (or /in another AI)')}`);
+    workEnd(); return;
+  }
   const ev = S.add({ kind: 'user', text, to: targets, mode: 'quick', ...(images.length ? { images } : {}) });
   const mode = targets.length > 1 ? (isGo(text) ? 'go' : 'parallel') : 'quick';
   const enqueue = (ai, m) => {
@@ -712,7 +720,7 @@ async function start() {
     if (recent.length) {
       console.log('\n' + dim('  ── where you left off ' + '─'.repeat(30)));
       for (const e of recent) {
-        if (e.kind === 'user') { console.log('\n' + dim('› ' + (e.text || '').trim().replace(/\n/g, '\n  '))); continue; }
+        if (e.kind === 'user') { console.log('\n' + dim('› ' + (e.text || '').trim().replace(/\n/g, '\n  ')) + (e.mode === 'unanswered' ? rgb([230, 150, 70], '  (nobody answered: out of usage)') : '')); continue; }
         const who = AIS[e.ai] ? `${rgb(meta(e.ai).color, '●')} ${bold(tag(e.ai))}` : `● ${bold(String(e.ai))}`;
         console.log(`\n ${who}  ${dim(e.mode && e.mode !== 'quick' ? e.mode : '')}`);
         const lines = ui.render((e.text || '').trim()).split('\n');
