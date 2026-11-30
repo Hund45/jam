@@ -57,6 +57,15 @@ float3 tsamp(float2 uv, float3 bgc) {
   float3 s = shaderTexture.SampleLevel(samplerState, uv, 0).rgb;
   return (isAny(s) || distance(s, BANDK) < 0.03) ? bgc : s;
 }
+// The background colour of the character cell under uv (jam's panels are grey, the gaps black): read at the
+// cell's two top corners, the darker one (a glyph rarely reaches both). Moving text moves only the letters'
+// difference from this, so cell backgrounds stay put and nothing leaves holes.
+float3 cellBg(float2 uv, float top, float rowH, float cwT, float2 px, float3 bgc) {
+  float x0 = floor(uv.x / cwT) * cwT;
+  float cy = top - (floor((top - uv.y) / rowH) + 1.0) * rowH + 0.75 * px.y;
+  float3 a = tsamp(float2(x0 + 0.75 * px.x, cy), bgc), b = tsamp(float2(x0 + cwT - 0.75 * px.x, cy), bgc);
+  return dot(a, 1.0) <= dot(b, 1.0) ? a : b;
+}
 
 // Audio is carried by the hidden data row in jam's footer, so the shader does not
 // change the terminal background or force full-window repaints.
@@ -251,14 +260,15 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     su = lerp(float2(ux, uy), su, w);
     float2 src = float2(su.x * cwT, top - su.y * rowH) + poff * w;
     src = 0.5 + (src - 0.5) / lerp(1.0, zoomS, w);
-    float3 sv = tsamp(src, bgc);
+    float3 own = cellBg(tex, top, rowH, cwT, px, bgc), sb = cellBg(src, top, rowH, cwT, px, bgc);
+    float3 sv = saturate(own + tsamp(src, bgc) - sb);
     if (split > 0.0 && w > 0.0) {
-      sv.r = tsamp(src + float2(split * w, 0), bgc).r;
-      sv.b = tsamp(src - float2(split * w, 0), bgc).b;
+      sv.r = saturate(own.r + tsamp(src + float2(split * w, 0), bgc).r - sb.r);
+      sv.b = saturate(own.b + tsamp(src - float2(split * w, 0), bgc).b - sb.b);
     }
     if (bounceL > 0.0) {
       // each line moves rigidly; a pixel shows whichever of the nearby lines now covers it (no clipping)
-      float3 best = bgc; float bestD = -1.0, bestH = 0.0;
+      float3 best = 0.0; float bestD = -1.0, bestH = 0.0;
       [unroll] for (int mm = -1; mm <= 1; mm++) {
         float m = floor(uy) + mm;
         float p = frac(T * 0.3 - ux * 0.022 + hash(float2(m, 9.1)));
@@ -266,12 +276,13 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         hp = hp * hp * 0.35 * smoothstep(fixN, fixN + 1.5, m + 0.5);
         float sy = uy - hp;
         if (floor(sy) == m) {
-          float3 c = tsamp(float2(tex.x, top - sy * rowH), bgc);
-          float dd = distance(c, bgc);
+          float2 sp = float2(tex.x, top - sy * rowH);
+          float3 c = tsamp(sp, bgc) - cellBg(sp, top, rowH, cwT, px, bgc);   // the letter only
+          float dd = length(c);
           if (dd > bestD) { bestD = dd; best = c; bestH = hp; }
         }
       }
-      sv = best;
+      sv = saturate(own + (bestD > 0.0 ? best : 0.0));
       tint = hue(frac(T * 0.05 + floor(uy) * 0.03)) * saturate(bestH * 3.0);
     }
     if (tex.y < top && distance(col.rgb, BANDK) > 0.03) col.rgb = sv;
@@ -279,7 +290,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     if (trails > 0.0 && w > 0.0) {                                  // acid tracers: fading rainbow echoes
       float2 dir = float2(cos(T * 0.5), sin(T * 0.5)) * px * 3.0 * max(Scale, 1.0);
       float3 tr = 0.0;
-      [unroll] for (int k3 = 1; k3 <= 3; k3++) tr += max(tsamp(src - dir * k3, bgc) - bgc, 0.0) * hue(frac(k3 * 0.3 + T * 0.1)) / k3;
+      [unroll] for (int k3 = 1; k3 <= 3; k3++) tr += max(tsamp(src - dir * k3, bgc) - cellBg(src - dir * k3, top, rowH, cwT, px, bgc), 0.0) * hue(frac(k3 * 0.3 + T * 0.1)) / k3;
       col.rgb += tr * 0.45 * m3 * w;
     }
     // letters pick up a soft colour; the background art glows behind them
