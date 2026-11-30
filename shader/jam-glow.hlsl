@@ -68,6 +68,21 @@ bool bandRow(float y) {
     if (distance(shaderTexture.SampleLevel(samplerState, float2(xs[i], y), 0).rgb, BANDK) < 0.03) return true;
   return false;
 }
+// The line grid: x = exact top edge of jam's data row, y = line height (whole pixels; any error adds up per line).
+float2 lineGrid(float rowY, float2 px) {
+  float rTop = rowY, rBot = rowY;
+  [loop] for (int u1 = 1; u1 < 80; u1++) {
+    float y1 = rowY - u1 * px.y;
+    if (!isAny(shaderTexture.SampleLevel(samplerState, float2(0.5, y1), 0).rgb)) break;
+    rTop = y1;
+  }
+  [loop] for (int u2 = 1; u2 < 80; u2++) {
+    float y2 = rowY + u2 * px.y;
+    if (y2 >= 1.0 || !isAny(shaderTexture.SampleLevel(samplerState, float2(0.5, y2), 0).rgb)) break;
+    rBot = y2;
+  }
+  return float2(rTop - 0.5 * px.y, max(round((rBot - rTop) / px.y) + 1.0, 8.0) * px.y);
+}
 // Smooth version for moving letters: blends the 4 nearest pixels itself, each checked on its own (a hidden jam
 // cell counts as background), so bent letters stay soft instead of scattering into stray specks.
 float3 tsampL(float2 uv, float3 bgc) {
@@ -487,7 +502,12 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float2 off = radial * push * float2(1.0 / aspect, -1.0);
     // a clean shift (no blend of shifted and unshifted text: that read as a noisy double image), smooth and
     // never pulling in jam's hidden cells
-    float4 bent = float4(tsampL(tex + off, bgc), col.a);
+    // only the letters move: each cell keeps its own background (grey panel, black bar), so the wave never drags
+    // a dark bar's edge through a line of text (the dark horizontal lines)
+    float2 lg = lineGrid(rowY, px);
+    float cwT3 = (cw > 0.0 ? cw : 9.0 * max(Scale, 1.0)) * px.x;
+    float3 own3 = cellBg(tex, lg.x, lg.y, cwT3, px, bgc), sb3 = cellBg(tex + off, lg.x, lg.y, cwT3, px, bgc);
+    float4 bent = float4(saturate(own3 + tsampL(tex + off, bgc) - sb3), col.a);
     // jam's input band (a solid dark-grey block) must not wobble: bending its hard cell edges looked jaggy
     const float3 BANDC = float3(36.0, 37.0, 42.0) / 255.0;
     // the whole input band stays still, letters included: its row is band-grey at the window's right edge
