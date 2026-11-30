@@ -42,6 +42,8 @@ float3 palette(float x) {
   return lerp(c, d, (x - 0.66) / 0.34);
 }
 
+// palette for a value that keeps growing: runs there and back (0..1..0), so it never jumps from teal to orange
+float3 wpal(float x) { return palette(abs(frac(x * 0.5) * 2.0 - 1.0)); }
 float hash(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
 float vnoise(float2 p) {
   float2 i = floor(p), f = frac(p); f = f * f * (3.0 - 2.0 * f);
@@ -157,19 +159,15 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float r = length(cv), ang = atan2(cv.y, cv.x);
     float2 su = float2(ux, uy);                                     // where this pixel's content comes from
     float2 poff = 0.0;                                              // extra offset in screen units
-    float zoomS = 1.0, split = 0.0, trails = 0.0;
-    float3 tint = 0.0, bgv = palette(frac(tex.x * 0.6 + T * 0.02)) * exp(-h / 0.22) * 0.35 + palette(0.6) * 0.03;
+    float zoomS = 1.0, split = 0.0, trails = 0.0, bounceL = 0.0;
+    float3 tint = 0.0, bgv = wpal(tex.x * 0.6 + T * 0.02) * exp(-h / 0.22) * 0.35 + palette(0.6) * 0.03;
     if (preset == 16.0) {
       // wave: each line sways a moment after the one above it; letters ride a soft sine along the line
       su -= float2(0.6 * sin(T * 1.4 - uy * 0.42), 0.12 * sin(T * 2.2 - ux * 0.30 - uy * 0.55));
       tint = hue(frac(ux * 0.015 + uy * 0.04 - T * 0.08));
     } else if (preset == 17.0) {
-      // bounce: a stadium wave of hops runs diagonally through the text every few seconds
-      float p = frac(T * 0.32 - ux * 0.022 - uy * 0.05);
-      float hop = p < 0.22 ? sin(p / 0.22 * 3.14159) : 0.0;
-      hop *= hop;
-      su.y -= hop * 0.3;
-      tint = hue(frac(T * 0.05 + uy * 0.03)) * hop;
+      // bounce: whole lines hop, one after another from the bottom up (done below, line by line)
+      bounceL = 1.0;
     } else if (preset == 18.0) {
       // jelly: every letter squashes and stretches around its own middle; zero at the cell edges, so no seams
       float k = 0.5 * sin(T * 3.0 + ux * 0.7 + uy * 1.9) + 0.5 * sin(T * 1.7 + ux * 0.31);
@@ -256,6 +254,24 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     if (split > 0.0 && w > 0.0) {
       sv.r = tsamp(src + float2(split * w, 0), bgc).r;
       sv.b = tsamp(src - float2(split * w, 0), bgc).b;
+    }
+    if (bounceL > 0.0) {
+      // each line moves rigidly; a pixel shows whichever of the nearby lines now covers it (no clipping)
+      float3 best = bgc; float bestD = -1.0, bestH = 0.0;
+      [unroll] for (int mm = -1; mm <= 1; mm++) {
+        float m = floor(uy) + mm;
+        float p = frac(T * 0.3 - m * 0.06);
+        float hp = p < 0.25 ? sin(p / 0.25 * 3.14159) : 0.0;
+        hp = hp * hp * 0.35 * smoothstep(fixN, fixN + 1.5, m + 0.5);
+        float sy = uy - hp;
+        if (floor(sy) == m) {
+          float3 c = tsamp(float2(tex.x, top - sy * rowH), bgc);
+          float dd = distance(c, bgc);
+          if (dd > bestD) { bestD = dd; best = c; bestH = hp; }
+        }
+      }
+      sv = best;
+      tint = hue(frac(T * 0.05 + floor(uy) * 0.03)) * saturate(bestH * 3.0);
     }
     if (tex.y < top && distance(col.rgb, BANDK) > 0.03) col.rgb = sv;
     float m3 = 1.0 - smoothstep(0.015, 0.22, distance(col.rgb, bgc));
@@ -498,13 +514,13 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float rings = pow(0.5 + 0.5 * cos(depth * 6.28318), 6.0);
     float ribs = pow(0.5 + 0.5 * cos(tw * 6.28318 * 8.0), 10.0);
     float fog = smoothstep(0.0, 0.35, r);                      // the far end fades into darkness
-    glow = palette(frac(depth * 0.05)) * (rings * 0.9 + ribs * 0.5 + 0.12) * fog * 1.6;
+    glow = wpal(depth * 0.05) * (rings * 0.9 + ribs * 0.5 + 0.12) * fog * 1.6;
   } else if (preset == 7.0) {
     // plasma: the classic demo-scene plasma, slow and soft.
     float2 p = cuv * 3.0;
     float v = sin(p.x + Time * 0.5) + sin(p.y * 1.3 - Time * 0.4) + sin((p.x + p.y) * 0.7 + Time * 0.3)
             + sin(length(p + float2(sin(Time * 0.2) * 2.0, cos(Time * 0.25) * 2.0)) * 1.5);
-    glow = palette(frac(v * 0.125 + 0.5 + Time * 0.02)) * (0.55 + 0.25 * sin(v * 1.5)) * 1.2;
+    glow = wpal(v * 0.125 + 0.5 + Time * 0.02) * (0.55 + 0.25 * sin(v * 1.5)) * 1.2;
   } else if (preset == 8.0) {
     // warp: three layers of stars streaking out of the centre, hyperspace style.
     [unroll] for (int L = 0; L < 3; L++) {
@@ -537,7 +553,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     }
     float sm = it < maxIt ? it - log2(log2(dot(z, z))) + 4.0 : 0.0;
     float fade = smoothstep(0.0, 0.06, k) * smoothstep(1.0, 0.94, k);
-    glow = it < maxIt ? palette(frac(sm * 0.02 + Time * 0.01)) * (0.35 + 0.65 * saturate(sm / 60.0)) * 1.2 * fade : 0.0;
+    glow = it < maxIt ? wpal(sm * 0.02 + Time * 0.01) * (0.35 + 0.65 * saturate(sm / 60.0)) * 1.2 * fade : 0.0;
   } else if (preset == 11.0) {
     // grid: synthwave valley. A neon grid floor rushes toward you between gridded hills that rise on both sides;
     // a striped sun sets behind a far mountain ridge and is mirrored on the floor; stars twinkle, a shooting star
@@ -634,7 +650,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       t += max(dd * 0.9, 0.03);
       if (t > 24.0) break;
     }
-    glow = palette(frac(t * 0.03 + Time * 0.02)) * (acc * 0.03 + edge * 0.5);
+    glow = wpal(t * 0.03 + Time * 0.02) * (acc * 0.03 + edge * 0.5);
   }
   if (preset >= 1.0) {
     glow *= STRENGTH * mask;
