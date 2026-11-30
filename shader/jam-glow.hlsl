@@ -925,16 +925,18 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     const float N = 128.0, R0 = 0.17;
     float bi = floor(a01 * N), ac = (bi + 0.5) / N;
     float fm = abs(ac - 0.5) * 2.0;                                // 1 at the top (bass) .. 0 at the bottom (highs)
-    float3 sm = shaderTexture.SampleLevel(samplerState, float2(saturate(1.0 - fm), rowY), 0).rgb;
+    float3 sm = shaderTexture.SampleLevel(samplerState, float2(saturate((1.0 - fm) * 0.8), rowY), 0).rgb;   // up to ~6 kHz: the very top is mostly hiss
     float lv = isData(sm) ? sm.r : 0.25 + 0.12 * sin(Time * 0.8 + bi * 0.3);
+    lv = saturate(lv * lerp(0.55, 1.4, fm));                     // even out: the highs read louder than the bass
     float L = 0.012 + 0.20 * lv * (0.6 + 0.4 * hash(float2(bi, 2.9)));
     float across = abs(frac(a01 * N) - 0.5) / N * 6.28318 * r / pxu;   // px from the bar's centre line
-    float hw = min(0.30 * 6.28318 * r / N / pxu, 1.6 * sc);
+    float hw = min(0.36 * 6.28318 * r / N / pxu, 2.2 * sc);
     float r1 = R0 + 0.022, r2 = r1 + L;
     float bar = (1.0 - smoothstep(hw - 0.7, hw + 0.7, across)) * smoothstep(r1 - pxu, r1 + pxu, r) * (1.0 - smoothstep(r2 - pxu, r2 + pxu, r));
-    float circ = exp(-pow((r - R0) / (1.3 * sc * pxu), 2.0)) * (1.0 + 0.8 * pK2) + exp(-abs(r - R0) / 0.01) * 0.15;
-    float3 cR = lerp(RC[(int)(frac(a01 + 0.5) * 3.999)], c, 0.5);   // the circle runs a shifted sweep, like the picture
-    glow = c * bar * (0.8 + 0.4 * lv) + cR * circ;
+    float circ = exp(-pow((r - R0) / (1.8 * sc * pxu), 2.0)) * (1.3 + 0.8 * pK2) + exp(-abs(r - R0) / 0.012) * 0.25;
+    float ct2 = frac(a01 + 0.5) * 4.0; int ci2 = min((int)ct2, 3);
+    float3 cR = lerp(RC[ci2], RC[ci2 + 1], smoothstep(0.0, 1.0, ct2 - ci2));   // the circle runs the sweep half a turn on (smooth, no seam)   // the circle runs a shifted sweep, like the picture
+    glow = c * bar * (1.1 + 0.6 * lv) + cR * circ;
     glow += c * exp(-max(r - r1, 0.0) / 0.05) * step(r1, r) * 0.05 * lv;        // soft glow at the bars' feet
     glow += lerp(c, float3(0.5, 0.4, 1.0), 0.5) * smoothstep(R0, 0.0, r) * 0.05 * rT; // the bass line fills the inside
   }
