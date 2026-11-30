@@ -214,29 +214,39 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float age = rr == 0 ? age1 : age2, hh = hit - rr;
       if (age > 2.0) continue;
       float3 rc = lerp(hue(frac(hh * 0.618034 + 0.05)), 1.0, 0.1);
-      float th = hh * 2.39996, tilt = 0.45 + 0.75 * hash(float2(hh, 5.1));
-      float ct = cos(th), st = sin(th), squash = cos(tilt);
-      float2 q = float2(dv.x * ct + dv.y * st, -dv.x * st + dv.y * ct);
-      float2 pl = float2(q.x, q.y / squash);                     // back to the ring's flat circle
-      float dist = length(pl), ang = atan2(pl.y, pl.x);
-      float near = 0.5 + 0.5 * (dist > 1e-4 ? pl.y / dist : 0.0) * sin(tilt);
-      float corner = length(float2(0.5 * aspect, 0.5)) * (1.0 + 0.6 * (1.0 / squash - 1.0));   // steep tilts: a bit more reach, not 3x
-      float tt = saturate(age / 2.0), radius = 0.03 + 1.05 * corner * (1.0 - (1.0 - tt) * (1.0 - tt));   // gentle ease-out over the 2 s life
-      float amp = exp(-age * 1.5) * (1.0 - exp(-age * 40.0));
-      float w = (0.012 + 0.03 * age) * (0.7 + 0.6 * near);
+      // Real 3D: the ring is a circle in a tilted plane 2 units in front of a perspective camera. Each pixel's
+      // view ray is intersected with that plane, so the near side is bigger and thicker and the far side small,
+      // thin and soft (depth of field). The plane tumbles slowly while the ring expands.
+      const float F = 1.5, Z0 = 2.0;
+      float th = hh * 2.39996 + age * 0.35;
+      float tl = 0.45 + 0.7 * hash(float2(hh, 5.1)) + age * 0.22;
+      float3 n = float3(sin(tl) * cos(th), sin(tl) * sin(th), -cos(tl));   // plane normal (faces the camera at tl 0)
+      float3 d = normalize(float3(dv, F));                                 // this pixel's view ray
+      float dn = dot(d, n), tHit = dot(float3(0, 0, Z0), n) / (abs(dn) > 1e-4 ? dn : 1e-4);
+      if (tHit <= 0.0) continue;                                           // the plane is behind us here
+      float3 P = d * tHit, L = P - float3(0, 0, Z0);
+      float3 u = normalize(cross(n, float3(0, 0, 1)) + float3(1e-5, 0, 0)), v = cross(n, u);
+      float dist = length(L), ang = atan2(dot(L, v), dot(L, u));
+      float corner = length(float2(0.5 * aspect, 0.5));
+      float rMax = min(1.15 * corner * Z0 / F, (Z0 - 0.4) / max(sin(tl), 0.05));   // never reaches the camera
+      float tt = saturate(age / 2.0), radius = 0.02 + rMax * (1.0 - (1.0 - tt) * (1.0 - tt));
+      float near = saturate(0.5 - (P.z - Z0) / max(radius * sin(tl) * 2.0, 0.05));   // 1 = nearest side
+      float amp = exp(-age * 1.5) * (1.0 - exp(-age * 40.0)) * lerp(0.5, 1.25, near);
+      float w = (0.02 + 0.05 * age) * (1.0 + 1.4 * (1.0 - near));        // far side: wider and softer
       float x = (dist - radius) / w;                            // signed distance across the ring, in widths
+      float wScreen = w * F / P.z;                              // ring width as seen on screen
       // energy: uneven brightness along the ring; as it fades it breaks up into sparks
       float energy = 0.55 + 0.45 * vnoise(float2(ang * 6.0 + hh * 13.0, age * 2.0));
       float breakup = smoothstep(0.15 + 0.55 * age, 0.6 + 0.4 * age, vnoise(float2(ang * 14.0 + hh * 7.0, age * 3.0)) + 0.35);
       float spark = pow(saturate(vnoise(float2(ang * 70.0 + hh * 3.0, age * 6.0 + dist * 20.0))), 10.0) * 6.0 * smoothstep(0.1, 0.6, age);
-      float shape = energy * lerp(1.0, breakup, saturate(age * 1.2)) * (0.55 + 0.9 * near) * amp;
+      float shape = energy * lerp(1.0, breakup, saturate(age * 1.2)) * amp;
       // prism edge: red slightly outside, blue slightly inside
       float core = exp(-x * x * 6.0);
       float3 prism = float3(exp(-pow(x - 0.9, 2.0) * 2.0), exp(-x * x * 2.0), exp(-pow(x + 0.9, 2.0) * 2.0));
       float halo = exp(-x * x * 0.12) * 0.35;
       light += (float3(1, 1, 1) * core * 0.9 + rc * prism * 0.8 + rc * halo + rc * spark * exp(-x * x * 0.5)) * shape;
-      tint += rc * exp(-x * x * 0.25) * amp * (0.55 + 0.9 * near);
-      push += x * exp(-x * x * 0.5) * amp * w * 0.35;           // pushes outward on the ring's leading edge
+      tint += rc * exp(-x * x * 0.25) * amp;
+      push += x * exp(-x * x * 0.5) * amp * wScreen * 0.35;     // pushes outward on the ring's leading edge
     }
     // shockwave: sample what is behind with a small outward offset
     float2 off = radial * push * float2(1.0 / aspect, -1.0);
