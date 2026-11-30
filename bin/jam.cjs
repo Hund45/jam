@@ -568,7 +568,7 @@ async function handle(line) {
           status.preset = first === 'next' ? (status.preset + 1) % PRESETS.length : PRESETS.indexOf(first);
           prefs.set({ vibePreset: PRESETS[status.preset] });
           status.log(dim(`  vibe preset: ${PRESETS[status.preset]}${glowActive() ? '' : ' (shows in the jam tab with the shader)'}`));
-          if (audioStop) return true;                                // already on: the next data row carries it
+          if (audioStop) { status.setVibeEnabled(true); return true; }   // already on: restart the tick (ripple runs at 60 Hz)
           args = args.slice(first.length).trim(); first = /^\S+/.exec(args)?.[0]?.toLowerCase() || ''; mode = 'on';
         }
         const selectingDevice = first === 'device';

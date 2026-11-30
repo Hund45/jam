@@ -26,8 +26,9 @@ float presetOf(float3 c) { return (float)((uint)round(c.g * 255.0) >> 4); }
 bool isData(float3 c) { return isTag(c.g) && c.b > 239.5 / 255.0 && c.b < 251.5 / 255.0; }
 bool isMarker(float3 c) { return isTag(c.g) && abs(c.b - 238.0 / 255.0) < TOL; }
 bool isOff(float3 c) { return isTag(c.g) && abs(c.b - 237.0 / 255.0) < TOL; }
-bool isCount(float3 c) { return isTag(c.g) && abs(c.b - 253.0 / 255.0) < TOL; }   // first cell: R = kick counter
-bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c); }
+bool isCount(float3 c) { return isTag(c.g) && abs(c.b - 253.0 / 255.0) < 0.6 / 255.0; }   // first cell: R = kick counter
+bool isAge(float3 c) { return isTag(c.g) && abs(c.b - 254.0 / 255.0) < 0.6 / 255.0; }     // next cells: kick ages
+bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c) || isAge(c); }
 float3 hue(float x) { return saturate(abs(frac(x + float3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0); }
 float kickOf(float3 c) { return saturate((c.b * 255.0 - 240.0) / 11.0); }
 
@@ -243,23 +244,35 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       glow += (lerp(oc, 1.0, 0.4 * focus) * core * lerp(0.6, 1.3, focus) + oc * halo * 0.35) * fade * (0.25 + 1.0 * l);
     }
   } else if (preset == 3.0) {
-    // ---- ripple: every kick sends a ring out from the bottom (the kick envelope decays = the ring grows). jam
-    // counts the kicks in the data row's first cell, so each hit gets its own colour (golden-ratio steps round the
-    // colour wheel: neighbours always differ) and its own starting point along the bottom edge.
+    // ---- ripple: every kick sends one ring out from the bottom; the previous hit's ring keeps travelling, so at
+    // most two rings show. jam's first data cells carry: kick counter (B 253), then the age of the last kick and
+    // of the one before (B 254, 8 ms units). Ring radius follows the age (smooth, 60 Hz from jam), not the
+    // 12-step kick envelope, which made rings jump. Each hit: its own colour and start point.
     float3 cc = shaderTexture.SampleLevel(samplerState, float2(0.5 * px.x, rowY), 0).rgb;
     float hit = isCount(cc) ? round(cc.r * 255.0) : 0.0;
-    float3 rc = lerp(hue(frac(hit * 0.618034 + 0.05)), 1.0, 0.15);         // this hit's colour
-    float3 pc = lerp(hue(frac((hit - 1.0) * 0.618034 + 0.05)), 1.0, 0.15); // the previous hit's, for the echo
-    float ox = 0.5 + 0.3 * (hash(float2(hit, 2.7)) - 0.5) * 2.0;
-    float2 d = float2((tex.x - ox) * aspect, h + 0.05);
-    float dist = length(d);
-    float radius = (1.0 - kick) * 1.6 * aspect * 0.5 + 0.05;
-    float ring = exp(-pow((dist - radius) / (0.035 + 0.05 * (1.0 - kick)), 2.0)) * kick;
-    float inner = exp(-pow((dist - radius * 0.6) / 0.05, 2.0)) * kick * kick * 0.5;
-    float fill = exp(-dist / max(radius, 0.05) * 3.0) * kick * kick * 0.25;   // soft flash inside the ring
-    float base = lvl * exp(-h / (0.05 + 0.25 * lvl)) * (0.8 + 0.4 * cloud);   // low, calm spectrum underneath
-    glow = rc * (ring * 1.5 + fill) + pc * inner * 0.8 + palette(tex.x + drift) * base;
-    glow += lerp(palette(0.08), rc, 0.5) * bass * bass * exp(-h / 0.12) * 0.5;
+    float cw = 0.0;                                          // width of one cell: where the counter cell ends
+    [loop] for (int q = 1; q < 64; q++) {
+      if (!isCount(shaderTexture.SampleLevel(samplerState, float2((q + 0.5) * px.x, rowY), 0).rgb)) { cw = q; break; }
+    }
+    float3 a1 = shaderTexture.SampleLevel(samplerState, float2((cw * 1.5) * px.x, rowY), 0).rgb;
+    float3 a2 = shaderTexture.SampleLevel(samplerState, float2((cw * 2.5) * px.x, rowY), 0).rgb;
+    bool ages = cw > 0.0 && isAge(a1);
+    float age1 = ages ? a1.r * 255.0 * 0.008 : 9.0, age2 = ages ? a2.r * 255.0 * 0.008 : 9.0;
+    glow = palette(tex.x + drift) * lvl * exp(-h / (0.05 + 0.25 * lvl)) * (0.8 + 0.4 * cloud);   // calm base
+    [unroll] for (int rr = 0; rr < 2; rr++) {
+      float age = rr == 0 ? age1 : age2, hh = hit - rr;
+      if (age > 2.0) continue;
+      float3 rc = lerp(hue(frac(hh * 0.618034 + 0.05)), 1.0, 0.15);
+      float ox = 0.5 + 0.6 * (hash(float2(hh, 2.7)) - 0.5);
+      float dist = length(float2((tex.x - ox) * aspect, h + 0.05));
+      float radius = 0.05 + 0.85 * aspect * (1.0 - exp(-age * 1.8));         // fast out, easing to a stop
+      float amp = exp(-age * 1.7) * (1.0 - exp(-age * 40.0));               // fades as it travels
+      float width = 0.03 + 0.06 * age;
+      float ring = exp(-pow((dist - radius) / width, 2.0));
+      float fill = exp(-dist / max(radius, 0.05) * 3.0) * exp(-age * 6.0) * 0.3;   // short flash inside
+      glow += rc * (ring * 1.6 + fill) * amp;
+    }
+    glow += palette(0.08) * bass * bass * exp(-h / 0.12) * 0.5;
   }
   if (preset >= 1.0) {
     glow *= STRENGTH * mask;
