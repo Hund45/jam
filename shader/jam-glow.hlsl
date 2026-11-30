@@ -295,8 +295,10 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       col.rgb += tr * 0.45 * m3 * w;
     }
     // letters pick up a soft colour; the background art glows behind them
-    float textAmt = saturate(distance(col.rgb, bgc) * 2.5);
-    col.rgb += (tint - 0.35 * dot(tint, 0.333)) * textAmt * dot(col.rgb, float3(0.3, 0.5, 0.2)) * (trip ? 0.8 : 0.6) * max(w, 0.3);
+    // only real letters: compared with this cell's own background (grey panels are not text)
+    float3 ink = max(col.rgb - own, 0.0);
+    float textAmt = saturate(length(ink) * 2.5);
+    col.rgb += (tint - 0.35 * dot(tint, 0.333)) * textAmt * dot(ink, float3(0.3, 0.5, 0.2)) * (trip ? 0.8 : 0.6) * max(w, 0.3);
     float3 g3 = bgv * STRENGTH * m3 * (trip ? lerp(0.35, 1.0, w) : 1.0);
     g3 += (hash(pos.xy + frac(Time) * 61.0) - 0.5) / 255.0 * step(0.002, dot(g3, 1.0));
     col.rgb += g3;
