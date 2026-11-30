@@ -922,16 +922,17 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     static const float3 RC[5] = { float3(0.85, 0.20, 1.0), float3(0.20, 0.95, 0.90), float3(0.15, 0.55, 1.0), float3(0.55, 0.25, 1.0), float3(0.85, 0.20, 1.0) };
     float ct = a01 * 4.0; int ci = min((int)ct, 3);
     float3 c = lerp(RC[ci], RC[ci + 1], smoothstep(0.0, 1.0, ct - ci));
-    const float N = 128.0, R0 = 0.17;
+    const float N = 128.0, R0 = 0.13;
     float bi = floor(a01 * N), ac = (bi + 0.5) / N;
     float fm = abs(ac - 0.5) * 2.0;                                // 1 at the top (bass) .. 0 at the bottom (highs)
     float3 sm = shaderTexture.SampleLevel(samplerState, float2(saturate((1.0 - fm) * 0.8), rowY), 0).rgb;   // up to ~6 kHz: the very top is mostly hiss
     float lv = isData(sm) ? sm.r : 0.25 + 0.12 * sin(Time * 0.8 + bi * 0.3);
     lv = saturate(lv * lerp(0.55, 1.4, fm));                     // even out: the highs read louder than the bass
-    float L = 0.012 + 0.20 * lv * (0.6 + 0.4 * hash(float2(bi, 2.9)));
+    lv = lv * lv * (3.0 - 2.0 * lv);                              // more contrast: quiet bands stay short, loud ones spike
+    float L = 0.008 + 0.16 * lv * (0.35 + 0.65 * hash(float2(bi, 2.9)));   // uneven neighbours: spikes, not a sunburst
     float across = abs(frac(a01 * N) - 0.5) / N * 6.28318 * r / pxu;   // px from the bar's centre line
     float hw = min(0.36 * 6.28318 * r / N / pxu, 2.2 * sc);
-    float r1 = R0 + 0.022, r2 = r1 + L;
+    float r1 = R0 + 0.018, r2 = r1 + L;
     float bar = (1.0 - smoothstep(hw - 0.7, hw + 0.7, across)) * smoothstep(r1 - pxu, r1 + pxu, r) * (1.0 - smoothstep(r2 - pxu, r2 + pxu, r));
     float circ = exp(-pow((r - R0) / (1.8 * sc * pxu), 2.0)) * (1.3 + 0.8 * pK2) + exp(-abs(r - R0) / 0.012) * 0.25;
     float ct2 = frac(a01 + 0.5) * 4.0; int ci2 = min((int)ct2, 3);
