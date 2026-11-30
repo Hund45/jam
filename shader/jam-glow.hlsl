@@ -20,7 +20,7 @@ cbuffer PixelShaderSettings {
 #define TOL      (2.5 / 255.0)
 #define STRENGTH 0.40            // overall glow: calm by default
 
-// G = 3 + 16 * preset (0 calm, 1 aurora, 2 bloom, 3 ripple, 4 crt, 5 matrix, 6 tunnel, 7 plasma, 8 warp, 9 fractal, 10 lava, 11 grid, 12 torus, 13 globe, 14 cubes, 15 helix): jam's cells always have G & 15 == 3.
+// G = 3 + 16 * preset (0 calm, 1 aurora, 2 bloom, 3 ripple, 4 crt, 5 matrix, 6 tunnel, 7 plasma, 8 warp, 9 fractal, 10 lava, 11 grid, 12 torus, 13 globe, 14 cubes, 15 helix; 16+ via the preset cell, B 252): jam's cells always have G & 15 == 3.
 bool isTag(float c) { uint g = (uint)round(c * 255.0); return (g & 15u) == 3u; }
 float presetOf(float3 c) { return (float)((uint)round(c.g * 255.0) >> 4); }
 bool isData(float3 c) { return isTag(c.g) && c.b > 239.5 / 255.0 && c.b < 251.5 / 255.0; }
@@ -28,7 +28,8 @@ bool isMarker(float3 c) { return isTag(c.g) && abs(c.b - 238.0 / 255.0) < TOL; }
 bool isOff(float3 c) { return isTag(c.g) && abs(c.b - 237.0 / 255.0) < TOL; }
 bool isCount(float3 c) { return isTag(c.g) && abs(c.b - 253.0 / 255.0) < 0.6 / 255.0; }   // first cell: R = kick counter
 bool isAge(float3 c) { return isTag(c.g) && abs(c.b - 254.0 / 255.0) < 0.6 / 255.0; }     // next cells: kick ages
-bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c) || isAge(c); }
+bool isPresetCell(float3 c) { return isTag(c.g) && abs(c.b - 252.0 / 255.0) < 0.6 / 255.0; }   // R = full preset number
+bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c) || isAge(c) || isPresetCell(c); }
 float3 hue(float x) { return saturate(abs(frac(x + float3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0); }
 float kickOf(float3 c) { return saturate((c.b * 255.0 - 240.0) / 11.0); }
 
@@ -105,6 +106,108 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   float mask = self ? 1.0 : 1.0 - smoothstep(0.015, 0.22, distance(col.rgb, bgc));
   float h = 1.0 - tex.y;                             // 0 at the bottom edge, 1 at the top
   float aspect = Resolution.x / Resolution.y;
+
+  // Full preset number (16+): jam's data row carries it in its 4th cell, marker rows in their first cell.
+  float cw0 = 0.0;
+  if (kind == 1.0) {
+    [loop] for (int q9 = 1; q9 < 64; q9++) {
+      if (!isCount(shaderTexture.SampleLevel(samplerState, float2((q9 + 0.5) * px.x, rowY), 0).rgb)) { cw0 = q9; break; }
+    }
+  }
+  float3 pcell = shaderTexture.SampleLevel(samplerState, float2((kind == 1.0 ? cw0 * 3.5 : 0.5) * px.x, rowY), 0).rgb;
+  if ((kind != 1.0 || cw0 > 0.0) && isPresetCell(pcell)) preset = round(pcell.r * 255.0);
+
+  // ---- dancing text (16 wave, 17 bounce, 18 jelly, 19 swirl, 20 glitch): the terminal's own lines and letters
+  // move. Each line / character cell is shifted as a whole, so letters stay crisp; the input band and the rows
+  // under it never move. Time only, no audio.
+  if (preset >= 16.0 && preset <= 20.0) {
+    const float3 BANDC = float3(36.0, 37.0, 42.0) / 255.0;
+    float cwT = (cw0 > 0.0 ? cw0 : 9.0 * max(Scale, 1.0)) * px.x;
+    // the data row's top edge and height = the line grid
+    float rTop = rowY, rBot = rowY;
+    [loop] for (int u1 = 1; u1 < 80; u1++) {
+      float y1 = rowY - u1 * px.y;
+      if (!isAny(shaderTexture.SampleLevel(samplerState, float2(0.5, y1), 0).rgb)) break;
+      rTop = y1;
+    }
+    [loop] for (int u2 = 1; u2 < 80; u2++) {
+      float y2 = rowY + u2 * px.y;
+      if (y2 >= 1.0 || !isAny(shaderTexture.SampleLevel(samplerState, float2(0.5, y2), 0).rgb)) break;
+      rBot = y2;
+    }
+    float rowH = max(rBot - rTop + px.y, 8.0 * px.y);
+    float top = rTop - 0.5 * px.y;                                  // exact upper edge of the data row
+    float n = floor((top - tex.y) / rowH);                          // 0 = the line right above the data row
+    float lineMid = top - (n + 0.5) * rowH;
+    float3 edgeS = shaderTexture.SampleLevel(samplerState, float2(1.0 - 3.0 * px.x, lineMid), 0).rgb;
+    bool live = tex.y < top && n >= 1.0 && distance(edgeS, BANDC) > 0.03;
+    float c = floor(tex.x / cwT);
+    float2 src = tex;
+    float split = 0.0, clip = 1.0;
+    float3 tint = 0.0;
+    if (live) {
+      if (preset == 16.0) {
+        // wave: every line sways sideways a little later than the one above it, and the letters ride a soft
+        // sine running along the line
+        float sway = sin(Time * 1.4 - n * 0.42) * 1.1 * cwT;
+        float cs = floor((tex.x - sway) / cwT);
+        float bob = sin(Time * 2.2 - cs * 0.30 - n * 0.55) * 0.13 * rowH;
+        src = float2(tex.x - sway, tex.y + bob);
+        tint = hue(frac(cs * 0.015 + n * 0.04 - Time * 0.08));
+      } else if (preset == 17.0) {
+        // bounce: a stadium wave of hops runs diagonally through the text every few seconds
+        float p = frac(Time * 0.32 - c * 0.022 - n * 0.05);
+        float hop = p < 0.22 ? sin(p / 0.22 * 3.14159) : 0.0;
+        src.y = tex.y + hop * hop * 0.30 * rowH;
+        tint = hue(frac(Time * 0.05 + n * 0.03)) * hop;
+      } else if (preset == 18.0) {
+        // jelly: every letter squashes and stretches around its own centre, out of step with its neighbours
+        float2 ctr = float2((c + 0.5) * cwT, lineMid);
+        float k = sin(Time * 3.0 + c * 0.7 + n * 1.9) * 0.5 + sin(Time * 1.7 + c * 0.31) * 0.5;
+        float2 sc = float2(1.0 - 0.14 * k, 1.0 + 0.18 * k);
+        src = ctr + (tex - ctr) / sc;
+        if (floor(src.x / cwT) != c) clip = 0.0;                    // stay inside the letter's own cell
+        tint = hue(frac(c * 0.04 + n * 0.09 + Time * 0.03)) * saturate(abs(k));
+      } else if (preset == 19.0) {
+        // swirl: a slow vortex twists the middle of the screen back and forth
+        float2 p = (tex - 0.5) * float2(aspect, 1.0);
+        float r = length(p);
+        float a = 0.30 * sin(Time * 0.35) * exp(-r * r * 5.0);
+        float sa = sin(a), ca = cos(a);
+        p = float2(ca * p.x - sa * p.y, sa * p.x + ca * p.y);
+        src = p / float2(aspect, 1.0) + 0.5;
+        tint = hue(frac(r * 0.8 - Time * 0.06)) * exp(-r * r * 4.0);
+      } else {
+        // glitch: now and then a line jumps sideways and splits into colour channels; every few seconds a burst
+        float tick = floor(Time * 7.0);
+        float burst = step(0.82, hash(float2(floor(Time * 0.6), 3.3))) * step(frac(Time * 0.6), 0.25);
+        float g = hash(float2(n, tick));
+        bool hit = g > lerp(0.94, 0.55, burst);
+        float jump = hit ? (hash(float2(n + 7.0, tick)) - 0.5) * 8.0 * cwT : 0.0;
+        src.x = tex.x - jump;
+        split = (1.0 + (hit ? 3.0 : 0.0)) * px.x * max(Scale, 1.0);
+        tint = hit ? lerp(float3(0.2, 1.0, 0.9), float3(1.0, 0.2, 0.8), hash(float2(n, tick + 1.0))) : 0.0;
+      }
+      if (preset != 19.0 && floor((top - src.y) / rowH) != n) clip = 0.0;   // never pull in the neighbouring line
+    }
+    float4 s0 = shaderTexture.SampleLevel(samplerState, src, 0);
+    float3 sv = s0.rgb;
+    if (split > 0.0) {
+      sv.r = shaderTexture.SampleLevel(samplerState, src + float2(split, 0), 0).r;
+      sv.b = shaderTexture.SampleLevel(samplerState, src - float2(split, 0), 0).b;
+    }
+    if (isAny(s0.rgb) || isAny(sv) || distance(s0.rgb, BANDC) < 0.03) sv = bgc;
+    if (live && distance(col.rgb, BANDC) > 0.03) col.rgb = lerp(bgc, sv, clip);
+    // letters pick up a soft colour; a calm glow rises from the bottom
+    float textAmt = saturate(distance(col.rgb, bgc) * 2.5);
+    col.rgb += (tint - 0.35 * dot(tint, 0.333)) * textAmt * dot(col.rgb, float3(0.3, 0.5, 0.2)) * 0.6;
+    float m3 = 1.0 - smoothstep(0.015, 0.22, distance(col.rgb, bgc));
+    float3 g3 = palette(frac(tex.x * 0.6 + Time * 0.02)) * exp(-h / 0.22) * 0.35 + palette(0.6) * 0.03;
+    g3 *= STRENGTH * m3;
+    g3 += (hash(pos.xy + frac(Time) * 61.0) - 0.5) / 255.0 * step(0.002, dot(g3, 1.0));
+    col.rgb += g3;
+    return col;
+  }
 
   // ---- crt: an old monitor. Scanlines, a phosphor stripe mask, a fixed soft phosphor glow around the text, a
   // slow rolling bar, vignette. The music: the bass lifts the screen's brightness a touch, and every kick splits
@@ -395,15 +498,25 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float3 sky = 0.0;
     // sky: deep gradient, stars, shooting star
     sky += lerp(float3(0.35, 0.05, 0.35), float3(0.02, 0.0, 0.08), saturate((v.y - hor) * 2.5)) * 0.5;
-    float2 sc = floor(v * 260.0);
+    // round, anti-aliased stars: one per lucky cell, at a random spot inside it, a pixel or two wide
+    float2 sg = v * 90.0, sc = floor(sg);
+    float2 spos = float2(hash(sc + 11.0), hash(sc + 23.0)) * 0.7 + 0.15;
+    float sd = length(frac(sg) - spos) / 90.0;
+    float srad = px.y * max(Scale, 1.0) * (0.6 + 1.0 * hash(sc + 5.0));
     float tw = 0.5 + 0.5 * sin(Time * (1.0 + 3.0 * hash(sc + 2.0)) + hash(sc) * 40.0);
-    sky += float3(0.85, 0.85, 1.0) * step(0.9965, hash(sc)) * tw * saturate((v.y - hor) * 6.0);
+    sky += float3(0.85, 0.85, 1.0) * step(0.965, hash(sc)) * exp(-sd * sd / (srad * srad)) * (0.4 + 0.6 * tw) * saturate((v.y - hor) * 6.0);
+    // shooting star: a smooth tapering streak with a soft round head, fading in and out
     float ss = floor(Time / 7.0), sph = frac(Time / 7.0);
     float2 s0 = float2((hash(float2(ss, 1.0)) - 0.5) * aspect, 0.3 + 0.15 * hash(float2(ss, 2.0)));
     float2 sdir = normalize(float2(hash(float2(ss, 3.0)) > 0.5 ? -1.0 : 1.0, -0.35));
     float2 rel = v - (s0 + sdir * sph * 1.2);
     float along2 = dot(rel, -sdir), across2 = dot(rel, float2(-sdir.y, sdir.x));
-    sky += float3(1.0, 0.9, 1.0) * exp(-across2 * across2 * 40000.0) * saturate(1.0 - along2 / 0.15) * step(0.0, along2) * step(sph, 0.25) * 2.0;
+    float life = sph < 0.25 ? sin(sph / 0.25 * 3.14159) : 0.0;
+    float sw = px.y * max(Scale, 1.0) * lerp(1.6, 0.4, saturate(along2 / 0.18));          // thick at the head, thin tail
+    float tail = saturate(1.0 - along2 / 0.18); tail *= tail * smoothstep(-0.004, 0.004, along2);
+    float head = exp(-dot(rel, rel) / pow(px.y * max(Scale, 1.0) * 2.2, 2.0));
+    sky += float3(1.0, 0.9, 1.0) * (exp(-across2 * across2 / (sw * sw)) * tail * 1.4 + head * 1.6) * life;
+    sky += float3(0.8, 0.5, 1.0) * exp(-dot(rel, rel) / 0.0004) * 0.25 * life;              // faint glow around the head
     // sun with moving stripes, halo
     float2 sp = v - float2(0.0, hor + 0.17);
     float sunR = 0.19, sl = length(sp);

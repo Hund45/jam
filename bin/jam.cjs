@@ -33,7 +33,7 @@ const status = new Status();
 const history = [];
 let audioStop = null;
 let audioDevice = DEFAULT_DEVICE;
-const PRESETS = ['calm', 'aurora', 'bloom', 'ripple', 'crt', 'matrix', 'tunnel', 'plasma', 'warp', 'fractal', 'lava', 'grid', 'torus', 'globe', 'cubes', 'helix'];   // glow looks; index = shader preset id
+const PRESETS = ['calm', 'aurora', 'bloom', 'ripple', 'crt', 'matrix', 'tunnel', 'plasma', 'warp', 'fractal', 'lava', 'grid', 'torus', 'globe', 'cubes', 'helix', 'wave', 'bounce', 'jelly', 'swirl', 'glitch'];   // glow looks; index = shader preset id
 status.preset = Math.max(0, PRESETS.indexOf(prefs.get().vibePreset));
 ui.setCommandHints({ '/vibe': [...PRESETS, 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': Object.keys(AIS), '/quit': [] });
 let S; // Session
@@ -183,7 +183,8 @@ function packetFor(ai, mode) {
 function markerLine(kind = 'on') {
   if (!(status.vibe && status.glow !== 'off') && kind === 'on') return '';
   const w = Math.max(10, (process.stdout.columns || 80) - 1);
-  return `\x1b[48;2;0;${3 + 16 * (status.preset || 0)};${kind === 'off' ? 237 : 238}m${' '.repeat(w)}\x1b[0m`;
+  const g = 3 + 16 * ((status.preset || 0) & 15);   // first cell (B 252) carries the full preset number
+  return `\x1b[48;2;${status.preset || 0};${g};252m \x1b[48;2;0;${g};${kind === 'off' ? 237 : 238}m${' '.repeat(w - 1)}\x1b[0m`;
 }
 
 // Windows Terminal OSC 11 changes its default background and repaints the whole shader surface.
