@@ -1,62 +1,110 @@
 # jam
 
-**New here? See [INSTALL.md](INSTALL.md)** (Windows; it also has steps for AI agents installing jam for you).
-Check a machine with `jam --doctor`.
+**One terminal, one conversation, several AIs.** jam puts the AI command-line tools you already use (Claude Code,
+Codex, Gemini) into a single shared chat. They read each other's answers, you talk to one, some or all of them, and
+each keeps its own full powers: tools, MCP servers, instructions and memory.
 
-One terminal, one conversation, several AI CLIs, each with its **full native powers**: own tools, MCP servers
-, instructions and memory, no approval prompts (Claude bypassPermissions, Codex from its own
-full-access config, agy yolo). One safety net: `lib/guard.cjs` (Claude PreToolUse hook) blocks wiping drives,
-system folders or the whole user folder; Windows already protects System32 without admin rights. Codex and agy have
-no hook, only the prompt rule. `@all`, `/deep` and `/debate` ask the AIs not to edit (two writers at once). Installed with `npm link` (command `jam`, shim in `%APPDATA%\npm`).
+Optional extra: **audio-reactive visuals** behind the chat in Windows Terminal (`/vibe`).
+
+> **New here?** Follow [INSTALL.md](INSTALL.md). It also has steps for an AI agent that installs jam for you.
+> Check any machine with `jam --doctor`.
+
+## Quick start
 
 ```
-jam                  picker: who's in (space / enter), r = resume last jam
-jam --resume [id]    continue the last jam, or one by id prefix (also: jam r)
-jam sessions         list recent jams
+jam                  pick who's in (space toggles, enter starts; r resumes the last jam)
 jam +claude +codex   skip the picker
-jam --cwd <dir>      folder the AIs look at (default: current folder)
-jam --plain          no colours / animation
+jam --resume [id]    continue the last jam (or: jam r)
+jam sessions         list recent jams
+jam --cwd <dir>      folder the AIs work in (default: the current folder)
+jam --doctor         check this machine and how to fix gaps
+jam --plain          no colours or animation
 ```
 
-In the conversation: plain message → lead AI · `@codex …` · `@all …` · `/deep <q>` (blind round on one frozen
-packet with fresh sessions, reveal, one discussion round) · `/in /out /only /lead /who` · `/decide <text>` ·
-`/propose` (lead suggests decisions, you accept) · `/brief` · `/color codex #e8e8e8` (saved; `reset`) · `esc` stops
-working AIs · `/quit`.
+## Talking
 
-Open debate: `/debate <topic>`, no options on purpose. Two AIs (random order, each in its own fresh session) pick
-the position they actually find convincing, may change it, decide themselves when to push or give ground, and end
-a turn with `[done]` when they think it has run its course (the other gets the last word). Safety cap 10 turns per
-run (usage); `/debate continue [something to add]` goes on. Type during a debate and press Enter to step in:
-they hear it at the next turn (a command or @name pauses the debate instead); esc pauses. When they end it themselves, a neutral recap follows (also `/debate recap`): written by a
-third AI in the jam if there is one, else by a fresh session of one debater, alternating, that only sees "Alpha" and
-"Beta" (names put back afterwards); it ends with "Moved more: …" (whose position changed most, not who is right).
-The debate lands in the jam transcript, so `@all what did you take from that?` works.
-Note: Codex's resumed session re-reads its whole history each turn, so its input grows per turn (19k → 81k over 4
-turns in a test); Claude's stays ~20-24k.
+| You type | What happens |
+|---|---|
+| a plain message | the lead AI answers |
+| `@codex …` | only Codex answers |
+| `@all …` | everyone answers (asked not to edit files at the same time) |
+| `/deep <question>` | blind round: each AI answers alone, then all answers are revealed and discussed once |
+| `/debate <topic>` | two AIs debate, each taking the position it finds convincing; a neutral third AI recaps |
+| `/in` `/out` `/only` `/lead` `/who` | change who's in the jam and who leads |
+| `/decide <text>` · `/propose` · `/brief` | record decisions; the lead proposes, you accept |
+| `/tokens` | token use per AI |
+| `/color <user\|claude\|codex\|gemini> <#rrggbb>` | your colours (saved) |
+| `esc` | stops the working AIs |
+| `/quit` | leave (the jam is saved; resume it later) |
 
-Footer (like Claude Code): the input band stays anchored under the output, also while the AIs work, with the
-equalizers above it; Enter while working queues the message. Input bar: own line editor (`ui.input`), a wide shaded bar whose left edge takes the colour of whoever will receive
-the message, with a live label above ("→ codex · GPT-6 Astra (medium)"). Multi-line paste, history (↑/↓), esc
-clears, ctrl+c quits. Every answer shows the model that produced it and its tokens (in/out); the input bar shows
-running token totals per AI on the right; `/tokens` gives the breakdown. Counted = new input + output; cached
-re-reads (same context re-sent on every tool call, cheap) only appear in `/tokens`. Most of each
-turn's input is the CLI's own system prompt (~19-21k), mostly cached. Tests: `node test/input.test.cjs`, `render`, `picker`, `guard`.
+**While the AIs work:** the input box stays at the bottom. Press Enter to queue a message, and use ↑/↓ for history.
+Multi-line paste works. Every answer shows the model and its token count.
+
+## Visuals: `/vibe`
+
+Inside a Windows Terminal tab with the **jam** profile (`jam --setup-glow` adds it):
+
+```
+/vibe on                 start (reacts to whatever your speakers play)
+/vibe <look>             switch look; /vibe next cycles
+/vibe device <name>      listen to a specific audio input
+/vibe off                stop
+```
+
+| Kind | Looks |
+|---|---|
+| Visualizers | `eq` (LED meter) · `neon` (sound wave) · `ring` (circular) |
+| Scenes | `bloom` · `ripple` · `matrix` · `warp` · `grid` · `cubes` |
+| Text effects | `wave` · `bounce` · `jelly` · `glitch` · `acid` · `shrooms` · `dmt` · `ayahuasca` · `mescaline` |
+
+The audio is split into kick, snare, hi-hat and bass line, so different parts of a look react to different parts
+of the music. Your prompt box always stays clean and readable.
+
+## Safety
+
+The AIs run with **full access**, like their own CLIs in "no approval" mode, because a background turn can't stop
+to ask you. They can read, write and run commands in the jam's folder. Start jam in a project folder, not your
+home folder.
+
+One safety net: a guard (`lib/guard.cjs`) blocks commands that would wipe drives, system folders or your whole user
+folder. It hooks into Claude; Codex and Gemini get the same rule in their prompt only.
+
+## Supported AIs
+
+| AI | CLI | Notes |
+|---|---|---|
+| Claude | Claude Code (`claude`) | fully supported |
+| Codex | Codex CLI (`codex`) | fully supported |
+| Gemini | `agy` | experimental: may ignore jam's framing now and then |
+
+jam finds each CLI by checking, in order:
+1. the `JAM_CLAUDE_BIN`, `JAM_CODEX_BIN` and `JAM_AGY_BIN` environment variables;
+2. the usual install folders;
+3. any `.exe` of that name on your PATH.
+
+An AI whose CLI isn't installed shows as "not installed" in the picker. You only need one of them.
 
 ## How it works
-- `lib/adapters.cjs`: one headless turn per CLI, normalized activity events. Claude `-p --output-format stream-json`
-  (`--strict-mcp-config`, edit/shell tools disallowed); Codex `exec --json` with `sandbox_mode="read-only"` and every
-  MCP server from `~/.codex/config.toml` disabled (the global config is full-access!); Gemini via `agy -p
-  stream-json` with a read-only allowlist. Each AI keeps one resumable session and gets only what is new since its
-  last turn.
-- `lib/store.cjs`: `~/.jam/sessions/<id>/` holds `meta.json`, `events.ndjson` (sequence numbers), `decisions.ndjson`,
-  `brief.md`, `packets/` (frozen /deep packets). Decisions exist only when the user accepts them.
-- `lib/ui.cjs`: picker, calm equalizer per working AI, `render()` for answers (readable width, hanging list
-  indents, verbatim code blocks).
-- Usage (optional): if `~/memory/usage.cjs` exists, the picker and every turn call `usage.cjs check`; quota errors are marked there.
-- The AIs follow their usual AGENTS.md/CLAUDE.md (asked to keep the start routine quick). Full MCP loading makes
-  Claude's turn input ~90k (mostly cached) instead of ~20k.
 
-## Known limits (v1)
-- Gemini/agy is experimental: in tests it ignored the jam framing (ran the start routine, answered something
-  else) and drops its whole answer when a tool is denied. See `spike/`.
-- Design and research: `BRIEF.md`, `research/SYNTHESIS.md`; council: `memory/council/sessions/2026-11-29-jam-v1-plan`.
+- **Headless turns** (`lib/adapters.cjs`): every answer is one non-interactive run of the real CLI, with streamed
+  JSON for live activity (`claude -p --output-format stream-json`, `codex exec --json`, `agy --print`). Each AI
+  keeps one resumable session and is sent only what's new since its last turn.
+- **Sessions** (`lib/store.cjs`): `~/.jam/sessions/<id>/` holds the event log, the brief and accepted decisions, so
+  any jam can be resumed.
+- **Terminal UI** (`lib/ui.cjs`): the picker, the anchored input box, an equalizer per working AI, and readable
+  answer rendering.
+- **Audio** (`lib/audio.cjs`, `lib/audio/capture.ps1`): WASAPI capture (no installs) produces 64 frequency bands
+  plus drum and bass detection. jam encodes these as one invisible colour row in the terminal.
+- **Visuals** (`shader/jam-glow.hlsl`): a Windows Terminal pixel shader reads that row and draws the chosen look.
+- **Usage limits:** when a CLI reports that it's out of usage, jam says so and skips it.
+  (`~/memory/usage.cjs` is an optional tracker that jam checks when it exists.)
+
+## Tests
+
+```
+node test/input.test.cjs     # and render, picker, footer, guard, drums
+```
+
+## Requirements
+
+Windows 10/11, Node 18+, and at least one of the CLIs above, logged in. The visuals need Windows Terminal.

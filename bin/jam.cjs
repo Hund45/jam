@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { grabClipboardImages } = require('../lib/clipimg.cjs');
 const { glowActive } = require('../lib/glow.cjs');
-const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel } = require('../lib/adapters.cjs');
+const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin } = require('../lib/adapters.cjs');
 const { Session, prefs } = require('../lib/store.cjs');
 const ui = require('../lib/ui.cjs');
 const { rgb, dim, bold, md, Status } = ui;
@@ -706,7 +706,8 @@ async function start() {
     if (!process.stdin.isTTY) { console.log('no terminal: use --with claude,codex'); process.exit(1); }
     const sel = prefs.get().selection || ['claude', 'codex'];
     const keys = Object.keys(AIS);
-    const usage = await Promise.all(keys.map(k => usageCheck(k)));
+    // an AI whose CLI is not installed shows as such and cannot be picked (jam --doctor says how to add it)
+    const usage = await Promise.all(keys.map(k => findBin(k === 'gemini' ? 'agy' : k) ? usageCheck(k) : { go: false, missing: true, line: 'not installed · jam --doctor' }));
     const items = keys.map((k, i) => ({ key: k, meta: AIS[k], model: prettyModel(configModel(k)), usage: usage[i], checked: sel.includes(k) && usage[i].go }));
     const r = await ui.picker(items, { canResume: !!last });
     if (r.action === 'quit') process.exit(0);
