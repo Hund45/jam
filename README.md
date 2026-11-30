@@ -1,5 +1,8 @@
 # jam
 
+**New here? See [INSTALL.md](INSTALL.md)** (Windows; it also has steps for AI agents installing jam for you).
+Check a machine with `jam --doctor`.
+
 One terminal, one conversation, several AI CLIs, each with its **full native powers**: own tools, MCP servers
 (TouchDesigner too), instructions and memory, no approval prompts (Claude bypassPermissions, Codex from its own
 full-access config, agy yolo). One safety net: `lib/guard.cjs` (Claude PreToolUse hook) blocks wiping drives,
@@ -49,7 +52,7 @@ turn's input is the CLI's own system prompt (~19-21k), mostly cached. Tests: `no
   `brief.md`, `packets/` (frozen /deep packets). Decisions exist only when the user accepts them.
 - `lib/ui.cjs`: picker, calm equalizer per working AI, `render()` for answers (readable width, hanging list
   indents, verbatim code blocks).
-- Usage: picker and every turn call `C:\Users\RMG\memory\usage.cjs check`; quota errors are marked there.
+- Usage (optional): if `~/memory/usage.cjs` exists, the picker and every turn call `usage.cjs check`; quota errors are marked there.
 - The AIs follow their usual AGENTS.md/CLAUDE.md (asked to keep the start routine quick). Full MCP loading makes
   Claude's turn input ~90k (mostly cached) instead of ~20k.
 
