@@ -33,9 +33,9 @@ const status = new Status();
 const history = [];
 let audioStop = null;
 let audioDevice = DEFAULT_DEVICE;
-const PRESETS = ['calm', 'aurora', 'bloom', 'ripple', 'crt', 'matrix', 'tunnel', 'plasma', 'warp', 'fractal', 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring'];   // glow looks; index = shader preset id
-status.preset = Math.max(0, PRESETS.indexOf(prefs.get().vibePreset));
-ui.setCommandHints({ '/vibe': [...PRESETS, 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/quit': [] });
+const PRESETS = [null, null, 'bloom', 'ripple', null, 'matrix', null, null, 'warp', null, 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring'];   // glow looks; index = shader preset id (null = removed look, ids stay stable)
+status.preset = PRESETS.indexOf(prefs.get().vibePreset); if (status.preset < 0) status.preset = 2;   // unknown/removed look: bloom
+ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/quit': [] });
 let S; // Session
 const meta = ai => AIS[ai];
 const tag = ai => rgb(meta(ai).color, meta(ai).label);
@@ -134,7 +134,7 @@ In the conversation:
   /brief                  show the brief · /tokens token use per AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to computer audio in the equalizer row (default: ${DEFAULT_DEVICE})
-  /vibe calm|aurora|bloom|ripple|crt|matrix|tunnel|plasma|warp|fractal|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring   pick the glow's look · /vibe next cycles (saved)
+  /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring   pick the glow's look · /vibe next cycles (saved)
   esc                     stop the AIs that are working`;
 }
 
@@ -575,8 +575,8 @@ async function handle(line) {
         let args = arg;
         let mode = '';
         let first = /^\S+/.exec(args)?.[0]?.toLowerCase() || '';
-        if (PRESETS.includes(first) || first === 'next') {          // /vibe aurora · /vibe next: switch the glow's look
-          status.preset = first === 'next' ? (status.preset + 1) % PRESETS.length : PRESETS.indexOf(first);
+        if (PRESETS.includes(first) || first === 'next') {          // /vibe bloom · /vibe next: switch the glow's look
+          if (first === 'next') { do status.preset = (status.preset + 1) % PRESETS.length; while (!PRESETS[status.preset]); } else status.preset = PRESETS.indexOf(first);
           prefs.set({ vibePreset: PRESETS[status.preset] });
           // the live shader carries only this preset (fast to compile in every new tab): swap it in
           if (glowActive()) try { require('../lib/glow.cjs').reloadGlow(status.preset); } catch {}

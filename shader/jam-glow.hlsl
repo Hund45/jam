@@ -371,33 +371,6 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     return col;
   }
 
-  // ---- crt: an old monitor. Scanlines, a phosphor stripe mask, a fixed soft phosphor glow around the text, a
-  // slow rolling bar, vignette. The music: the bass lifts the screen's brightness a touch, and every kick splits
-  // the colour channels sideways for a moment (a bad-signal jolt), instead of blurring the text.
-  if (preset == 4.0) {
-    float split = (0.6 + 2.4 * kick) * px.x;
-    float3 c3;
-    c3.r = shaderTexture.SampleLevel(samplerState, tex + float2(split, 0), 0).r;
-    c3.g = col.g;
-    c3.b = shaderTexture.SampleLevel(samplerState, tex - float2(split, 0), 0).b;
-    float3 halo = 0.0;
-    [loop] for (int j = 0; j < 8; j++) {
-      float a = j * 0.785398;
-      float3 s = shaderTexture.SampleLevel(samplerState, tex + float2(cos(a), sin(a)) * px * 2.0, 0).rgb;
-      halo += isAny(s) ? 0.0 : max(s - bgc, 0.0);
-    }
-    c3 = isAny(c3) ? bgc : c3;
-    c3 += halo / 8.0 * 0.25;                          // phosphor glow: constant, does not pump
-    float sc = max(Scale, 1.0);
-    float scan = 0.5 + 0.5 * cos(pos.y * 3.14159 / sc);                       // one dark line every 2 px
-    float3 stripe = float3(1.0, 1.0, 1.0) + 0.06 * float3(cos(pos.x * 2.094), cos(pos.x * 2.094 - 2.094), cos(pos.x * 2.094 + 2.094));
-    float roll = exp(-pow(frac(tex.y - Time * 0.06) - 0.5, 2.0) / 0.004);    // slow bright bar rolling down
-    c3 += float3(0.20, 0.32, 0.26) * (0.025 + 0.03 * bass) * (0.6 + roll) * mask;   // tube glow
-    c3 *= (0.80 + 0.20 * scan) * stripe * (0.97 + 0.06 * bass);
-    float2 v = tex - 0.5;
-    c3 *= 1.0 - 0.55 * dot(v, v);                    // vignette
-    return float4(c3, col.a);
-  }
   // ---- matrix: falling green glyph rain behind the text; each column's speed and tail follow its band ---------
   if (preset == 5.0) {
     if (mask <= 0.0) return col;
@@ -561,23 +534,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   float cloud = fbm(float2(tex.x * 2.2 - Time * 0.03, h * 3.0 - Time * 0.05));   // slow nebula texture
   float3 glow = 0.0;
 
-  if (preset == 1.0) {
-    // ---- aurora: two soft curtains of vertical rays. Each has a slowly waving lower edge and fades upward; no
-    // thin ribbon (that read as a snake). Louder = taller and brighter rays, bass = brighter, kick = a shimmer.
-    [loop] for (int a2 = 0; a2 < 2; a2++) {
-      float o = a2 * 3.7;
-      float edge = 0.30 + 0.10 * a2 + 0.14 * (fbm(float2(tex.x * 0.9 + o + Time * 0.025, o)) - 0.5);
-      float d = h - edge;
-      float reach = 0.18 + 0.35 * lvl + 0.10 * a2;
-      float body = d > 0.0 ? exp(-d / reach) : exp(d * 18.0);               // fades up; soft underside
-      float ray = vnoise(float2(tex.x * aspect * 40.0 + o + Time * 0.15, d * 1.2 - Time * 0.05));
-      ray = 0.35 + 0.65 * ray * ray;                                         // vertical streaks
-      float3 ac = a2 == 0 ? lerp(float3(0.15, 0.95, 0.55), float3(0.35, 0.55, 1.0), saturate(d * 2.0))
-                          : lerp(float3(0.55, 0.30, 1.00), float3(0.95, 0.35, 0.70), saturate(d * 2.0));
-      glow += ac * body * ray * (a2 == 0 ? 1.0 : 0.6);
-    }
-    glow *= (0.30 + 0.9 * lvl + 0.4 * bass) * (1.0 + 0.35 * kick);
-  } else if (preset == 2.0) {
+  if (preset == 2.0) {
     // ---- bloom: a warp flight through neon orbs. Each orb is born far away near the centre and rushes toward
     // you (perspective: x/z), growing until it passes the camera, then is reborn far away. Round, crisp orbs
     // (bright core, neon rim, small halo) with a thin trail pointing back to the vanishing point; faint speed
@@ -651,24 +608,9 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       glow += (oc * (disk * 0.35 + halo + trail) + rc * (rim * 1.3 + shock) + float3(1, 1, 1) * core * 0.7) * fade * (0.45 + 0.5 * l) * lift;
     }
   }
-  // ---- 6..10: pure time effects (no audio yet), behind the text like the others ------------------------------
+  // ---- warp, grid, cubes: scenes behind the text ------------------------------
   float2 cuv = float2((tex.x - 0.5) * aspect, 0.5 - tex.y);    // centred, aspect-correct, y up
-  if (preset == 6.0) {
-    // tunnel: flying down an endless glowing tube; rings of light rush past, the tube slowly twists.
-    float r = length(cuv), a = atan2(cuv.y, cuv.x);
-    float depth = 0.25 / max(r, 0.02) + Time * 0.6;
-    float tw = a / 6.28318 + Time * 0.03 + 0.15 * sin(depth * 0.3);
-    float rings = pow(0.5 + 0.5 * cos(depth * 6.28318), 6.0);
-    float ribs = pow(0.5 + 0.5 * cos(tw * 6.28318 * 8.0), 10.0);
-    float fog = smoothstep(0.0, 0.35, r);                      // the far end fades into darkness
-    glow = wpal(depth * 0.05) * (rings * 0.9 + ribs * 0.5 + 0.12) * fog * 1.6;
-  } else if (preset == 7.0) {
-    // plasma: the classic demo-scene plasma, slow and soft.
-    float2 p = cuv * 3.0;
-    float v = sin(p.x + Time * 0.5) + sin(p.y * 1.3 - Time * 0.4) + sin((p.x + p.y) * 0.7 + Time * 0.3)
-            + sin(length(p + float2(sin(Time * 0.2) * 2.0, cos(Time * 0.25) * 2.0)) * 1.5);
-    glow = wpal(v * 0.125 + 0.5 + Time * 0.02) * (0.55 + 0.25 * sin(v * 1.5)) * 1.2;
-  } else if (preset == 8.0) {
+  if (preset == 8.0) {
     // warp: three layers of stars streaking out of the centre, hyperspace style.
     [loop] for (int L = 0; L < 3; L++) {
       float z = frac(Time * 0.25 + L / 3.0);                   // each layer cycles from far to near
@@ -682,25 +624,6 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       glow += lerp(float3(0.6, 0.7, 1.0), palette(hash(id * 1.7)), 0.4) * star * fade * 2.0;
     }
     glow += float3(0.15, 0.2, 0.4) * exp(-length(cuv) * 4.0) * 0.6;   // faint glow at the vanishing point
-  } else if (preset == 9.0) {
-    // fractal: an endless zoom into the Mandelbrot set (Seahorse Valley). One dive lasts ~45 s and goes ~25 000x
-    // deep (about the limit of float precision), then cross-fades back to the start; the view turns slowly.
-    float cyc = Time / 45.0, k = frac(cyc);
-    float zoom = exp(-k * 10.0) * 1.6;
-    float rot = Time * 0.02, cr = cos(rot), sr = sin(rot);
-    float2 p = float2(cuv.x * cr - cuv.y * sr, cuv.x * sr + cuv.y * cr) * zoom;
-    float2 c = float2(-0.743643887, 0.131825904) + p;
-    float2 z = 0.0;
-    float it = 0.0, maxIt = 80.0 + 120.0 * k;                  // deeper = more detail needed
-    [loop] for (int n = 0; n < 200; n++) {
-      if (n >= maxIt) break;
-      z = float2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
-      if (dot(z, z) > 256.0) break;
-      it += 1.0;
-    }
-    float sm = it < maxIt ? it - log2(log2(dot(z, z))) + 4.0 : 0.0;
-    float fade = smoothstep(0.0, 0.06, k) * smoothstep(1.0, 0.94, k);
-    glow = it < maxIt ? wpal(sm * 0.02 + Time * 0.01) * (0.35 + 0.65 * saturate(sm / 60.0)) * 1.2 * fade : 0.0;
   } else if (preset == 11.0) {
     // grid: synthwave valley. A neon grid floor rushes toward you between gridded hills that rise on both sides;
     // a striped sun sets behind a far mountain ridge and is mirrored on the floor; stars twinkle, a shooting star
