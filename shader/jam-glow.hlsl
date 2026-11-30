@@ -815,6 +815,31 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     }
     glow = wpal(t * 0.03 + Time * 0.02) * (acc * 0.03 + edge * 0.5);
   }
+  if (preset == 21.0) {
+    // eq: a classic LED spectrum meter. 32 bars of 16 square segments, green at the bottom through yellow to red at
+    // the top; unlit segments stay faintly visible; the top lit segment of each bar burns a little brighter.
+    const float NB = 32.0, NS = 16.0;
+    float x0 = 0.13, x1 = 0.87, yb = 0.80, yt = 0.30;            // the panel, in screen fractions (y down)
+    if (tex.x > x0 && tex.x < x1 && tex.y > yt && tex.y < yb) {
+      float bx = (tex.x - x0) / (x1 - x0) * NB, sy = (yb - tex.y) / (yb - yt) * NS;
+      float bj = floor(bx), sj = floor(sy), fbx = frac(bx), fsy = frac(sy);
+      float gpx = 2.0 * max(Scale, 1.0);                          // 2 px dark gaps between segments
+      float gx = gpx / ((x1 - x0) * Resolution.x / NB), gy = gpx / ((yb - yt) * Resolution.y / NS);
+      float inside = step(gx, fbx) * step(fbx, 1.0 - gx) * step(gy, fsy) * step(fsy, 1.0 - gy);
+      float lv = 0.0;
+      [loop] for (int k5 = -1; k5 <= 1; k5++) {
+        float3 sm = shaderTexture.SampleLevel(samplerState, float2(saturate((bj + 0.5) / NB + k5 * 0.008), rowY), 0).rgb;
+        lv += isData(sm) ? sm.r : 0.25 + 0.1 * sin(Time * 0.7 + bj * 0.5);
+      }
+      lv = saturate(lv / 3.0) * NS;
+      float lit = step(sj + 0.5, lv);
+      float top = lit * step(lv, sj + 1.5);
+      float hg = sj / (NS - 1.0);
+      float3 c = hg < 0.55 ? lerp(float3(0.10, 0.85, 0.12), float3(0.95, 0.80, 0.10), hg / 0.55)
+                           : lerp(float3(0.95, 0.80, 0.10), float3(1.00, 0.15, 0.05), (hg - 0.55) / 0.45);
+      glow = c * inside * (lit * (1.0 + 0.5 * top + 0.4 * kick) + (1.0 - lit) * 0.07) * 1.6;
+    }
+  }
   if (preset >= 1.0) {
     glow *= STRENGTH * mask;
     glow += (hash(pos.xy + frac(Time) * 61.0) - 0.5) / 255.0 * step(0.002, dot(glow, 1.0));
