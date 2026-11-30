@@ -204,8 +204,8 @@ function markerLine(kind = 'on') {
 // Windows Terminal OSC 11 changes its default background and repaints the whole shader surface.
 // Do not use it as a live audio transport; the footer's single data row carries the signal cheaply.
 
-// The short status lines ("Checking X.") each AI wrote during its turn: shown live in the footer, then printed as a
-// dim block inside that AI's answer, so they stay with the AI that wrote them.
+// The short status lines ("Checking X.") each AI wrote during its turn: shown live in the footer; the answer then
+// shows only "▸ N steps" (the full list only when the AI fails, to show how far it got).
 const turnSays = {};
 const sayBlock = (ai, says) => says.map(s => `   ${rgb(meta(ai).color, '▸')} ${dim(s)}`).join('\n');
 
@@ -214,7 +214,8 @@ function printAnswer(ai, text, label) {
   const u = lastUsage[ai];
   const tok = u ? ` · ${fmtK(real(u))} tokens (${fmtK(Math.max(0, u.in - u.cached))} new in · ${fmtK(u.out)} out)` : '';
   status.log(` ${rgb(meta(ai).color, '●')} ${bold(tag(ai))}  ${dim(modelOf(ai) + (label ? ' · ' + label : '') + tok)}`);
-  if (turnSays[ai]?.length) status.log(sayBlock(ai, turnSays[ai]));
+  const n = turnSays[ai]?.length || 0;   // the steps were shown live; the answer itself sums them up
+  if (n) status.log(`   ${rgb(meta(ai).color, '▸')} ${dim(n === 1 ? '1 step' : n + ' steps')}`);
   delete turnSays[ai];
   status.log('');
   const m = markerLine();
