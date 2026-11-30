@@ -622,12 +622,18 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float3 oc = neon[(int)(hash(float2(k2, cyc + 9.1)) * 4.999)];
       if (role == 1) oc = lerp(oc, float3(1, 1, 1), 0.5 * pS);    // snare: flashes toward white
       float disk = smoothstep(1.0, 0.9, d);                        // crisp edge
-      float rim = exp(-pow((d - 0.9) / 0.09, 2.0)) * (role == 2 ? 1.0 + 3.0 * pH : role == 0 ? 1.0 + 2.0 * pK : 1.0);   // hat sparkles / kick snaps the neon rim
+      // rubber-band ring: on its part's hit it springs out, wobbles back (~5 Hz, gone in ~0.4 s) and drops a faint echo ring
+      float ag = role == 1 ? agS : role == 2 ? agH : agK, amp = role == 3 ? 0.5 : 1.0;
+      float e = exp(-ag * 7.0);
+      float rr = 0.9 + 0.28 * amp * e * cos(ag * 30.0), rw = 0.09 * (1.0 + 1.5 * e);
+      float rim = exp(-pow((d - rr) / rw, 2.0)) * (1.0 + 2.5 * amp * e);
+      float shock = exp(-pow((d - 1.0 - ag * 5.0) / 0.12, 2.0)) * exp(-ag * 9.0) * 0.5 * amp;
+      float3 rc = lerp(oc, float3(1, 1, 1), 0.4 * e);              // the ring runs hot white at the snap
       float core = exp(-d * d * 4.0);
       float halo = exp(-d * 1.4) * 0.3 * (role == 3 ? 0.6 + 1.2 * toneL : 1.0);           // bass: the halo breathes
       // the tail starts at the rim (it used to run through the disc as a thin line) and is as wide as a third of the orb
       float trail = step(along, 0.0) * smoothstep(0.95, 1.6, d) * exp(-across * across / (r * r * 0.1)) * saturate(1.0 + along / max(tl, 1e-3)) * 0.6;
-      glow += (oc * (disk * 0.35 + rim * 1.3 + halo + trail) + float3(1, 1, 1) * core * 0.7) * fade * (0.45 + 0.5 * l) * lift;
+      glow += (oc * (disk * 0.35 + halo + trail) + rc * (rim * 1.3 + shock) + float3(1, 1, 1) * core * 0.7) * fade * (0.45 + 0.5 * l) * lift;
     }
   }
   // ---- 6..10: pure time effects (no audio yet), behind the text like the others ------------------------------
