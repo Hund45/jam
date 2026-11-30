@@ -837,7 +837,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         float sD = sjD + ds;
         if (sD < 0.0 || sD >= NS) continue;
         float sj = NS - 1.0 - sD;                                   // 0 = bottom LED
-        float lit = step(sj + 0.5, lv);
+        float lit = saturate(lv - sj);                              // the top LED fades in with the level (no on/off popping)
         float top = lit * step(lv, sj + 1.5);
         float hg = sj / (NS - 1.0);
         float3 c = hg < 0.55 ? lerp(float3(0.10, 0.90, 0.15), float3(1.00, 0.80, 0.10), hg / 0.55)
