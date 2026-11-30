@@ -590,13 +590,18 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       if (isSig(c8)) toneL = c8.r;
     }
     float pK = exp(-agK * 6.0), pS = exp(-agS * 8.0), pH = exp(-agH * 14.0);
-    [loop] for (int k2 = 0; k2 < 26; k2++) {
-      float sd = hash(float2(k2, 4.2));
-      float t = Time * 0.34 + sd;                                 // one trip ~3 s, all orbs out of phase
+    [loop] for (int k2 = 0; k2 < 24; k2++) {
+      // spacing: trips evenly staggered (a new orb every 1/24 of a trip) instead of random clumps
+      float t = Time * 0.34 + (k2 + 0.5 * hash(float2(k2, 4.2))) / 24.0;
       float cyc = floor(t), z = 1.0 - frac(t);                   // z: 1 = far, 0 = at the camera
       float zz = 0.05 + 1.4 * z;
-      float2 lane = float2(hash(float2(k2, cyc + 0.5)) - 0.5, hash(float2(cyc + 3.3, k2)) - 0.5) * float2(1.6, 1.0);
-      float2 p = lane / zz * 0.35;                                 // projected centre
+      // golden-angle directions (each orb ~137.5 deg from the last), turned a bit every trip; never out of the very centre
+      float ang = k2 * 2.39996 + cyc * 1.7 + hash(float2(k2, cyc)) * 0.6;
+      float rad = 0.35 + 0.65 * sqrt(hash(float2(cyc + 1.1, k2)));
+      float2 lane = float2(cos(ang) * 0.8, sin(ang) * 0.5) * rad;
+      // each orb listens to one part (equal shares, neighbours differ): 0 kick, 1 snare, 2 hat, 3 bass
+      int role = k2 & 3;
+      float2 p = lane / zz * 0.35 * (role == 0 ? 1.0 + 0.08 * pK : 1.0);   // kick: a small outward shove
       float fx = hash(float2(k2 * 1.7, cyc));                      // which part of the spectrum this orb hears
       float l = 0.0;
       [loop] for (int k3 = -1; k3 <= 1; k3++) {
@@ -604,10 +609,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         l += isData(sm) ? sm.r : 0.3;
       }
       l /= 3.0;
-      // each orb listens to one part: 0 kick (swells), 1 snare (flashes), 2 hat (quick sparkle), 3 bass (breathes)
-      int role = (int)(hash(float2(k2, 7.7)) * 3.999);
-      float grow = role == 0 ? 1.0 + 0.5 * pK : role == 1 ? 1.0 + 0.15 * pS : role == 3 ? 0.8 + 0.5 * toneL : 1.0;
-      float lift = role == 0 ? 1.0 + 0.6 * pK : role == 1 ? 1.0 + 1.6 * pS : role == 2 ? 1.0 + 2.0 * pH : 0.8 + 0.6 * toneL;
+      float grow = role == 0 ? 1.0 + 0.45 * pK : role == 3 ? 0.85 + 0.3 * toneL : 1.0;   // kick swells, bass breathes
+      float lift = role == 0 ? 1.0 + 0.4 * pK : role == 1 ? 1.0 + 0.8 * pS : role == 2 ? 1.0 + 0.4 * pH : 0.85 + 0.3 * toneL;
       float r = (0.011 + 0.008 * l) / zz * grow;
       float2 dv = uv - p;
       float2 rd = length(p) > 1e-4 ? normalize(p) : float2(1, 0);
@@ -617,10 +620,11 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       if (d > 14.0 && (along > 0.0 || along < -tl - r || abs(across) > r)) continue;
       float fade = smoothstep(1.0, 0.85, z) * smoothstep(0.0, 0.12, z);
       float3 oc = neon[(int)(hash(float2(k2, cyc + 9.1)) * 4.999)];
+      if (role == 1) oc = lerp(oc, float3(1, 1, 1), 0.5 * pS);    // snare: flashes toward white
       float disk = smoothstep(1.0, 0.9, d);                        // crisp edge
-      float rim = exp(-pow((d - 0.9) / 0.09, 2.0));                // neon ring at the edge
+      float rim = exp(-pow((d - 0.9) / 0.09, 2.0)) * (role == 2 ? 1.0 + 3.0 * pH : 1.0);   // hat: the neon rim sparkles
       float core = exp(-d * d * 4.0);
-      float halo = exp(-d * 1.4) * 0.3;
+      float halo = exp(-d * 1.4) * 0.3 * (role == 3 ? 0.6 + 1.2 * toneL : 1.0);           // bass: the halo breathes
       // the tail starts at the rim (it used to run through the disc as a thin line) and is as wide as a third of the orb
       float trail = step(along, 0.0) * smoothstep(0.95, 1.6, d) * exp(-across * across / (r * r * 0.1)) * saturate(1.0 + along / max(tl, 1e-3)) * 0.6;
       glow += (oc * (disk * 0.35 + rim * 1.3 + halo + trail) + float3(1, 1, 1) * core * 0.7) * fade * (0.45 + 0.5 * l) * lift;
