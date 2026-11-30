@@ -475,12 +475,15 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     }
     // shockwave: sample what is behind with a small outward offset
     float2 off = radial * push * float2(1.0 / aspect, -1.0);
-    float4 bent = shaderTexture.SampleLevel(samplerState, tex + off, 0);
-    if (isAny(bent.rgb)) bent.rgb = bgc;
+    // a clean shift (no blend of shifted and unshifted text: that read as a noisy double image), smooth and
+    // never pulling in jam's hidden cells
+    float4 bent = float4(tsampL(tex + off, bgc), col.a);
     // jam's input band (a solid dark-grey block) must not wobble: bending its hard cell edges looked jaggy
     const float3 BANDC = float3(36.0, 37.0, 42.0) / 255.0;
-    bool ui = distance(col.rgb, BANDC) < 0.03 || distance(bent.rgb, BANDC) < 0.03;
-    if (!ui) col.rgb = lerp(col.rgb, bent.rgb, saturate(abs(push) * 400.0));
+    // the whole input band stays still, letters included: its row is band-grey at the window's right edge
+    bool ui = distance(col.rgb, BANDC) < 0.03 || distance(bent.rgb, BANDC) < 0.03
+           || distance(tsamp(float2(1.0 - 3.0 * px.x, tex.y), bgc), BANDK) < 0.03;
+    if (!ui) col.rgb = bent.rgb;
     // letters catch the ring's colour
     float textAmt = saturate(distance(col.rgb, bgc) * 2.5);
     col.rgb += tint * textAmt * dot(col.rgb, float3(0.3, 0.5, 0.2)) * 0.9;
