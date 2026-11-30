@@ -707,6 +707,19 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     // now and then; the camera sways gently.
     float2 v = cuv + float2(0.035 * sin(Time * 0.21), 0.0);
     float hor = 0.06 + 0.008 * sin(Time * 0.17);
+    // the parts of the music (same cells as bloom): kick, snare, hat ages in seconds, bass tone level
+    float gaK = 9.0, gaS = 9.0, gaH = 9.0, gT = bass;
+    if (kind == 1.0 && cw0 > 0.0) {
+      float3 c1 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 1.5 * px.x, rowY), 0).rgb;
+      float3 c6 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 6.5 * px.x, rowY), 0).rgb;
+      float3 c7 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 7.5 * px.x, rowY), 0).rgb;
+      float3 c8 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 8.5 * px.x, rowY), 0).rgb;
+      if (isAge(c1)) gaK = c1.r * 255.0 * 0.008;
+      if (isSig(c6)) gaS = c6.r * 255.0 * 0.008;
+      if (isSig(c7)) gaH = c7.r * 255.0 * 0.008;
+      if (isSig(c8)) gT = c8.r;
+    }
+    float gS = exp(-gaS * 6.0), gH = exp(-gaH * 10.0);
     float3 d = float3(v.x, v.y - hor, 1.0);
     // Wide open floor 0.35 below the eye, stretching to the horizon (an infinite valley pinched into a slit).
     const float W = 1e9, EYE = 0.35;
@@ -720,7 +733,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float sd = length(frac(sg) - spos) / 90.0;
     float srad = px.y * max(Scale, 1.0) * (0.6 + 1.0 * hash(sc + 5.0));
     float tw = 0.5 + 0.5 * sin(Time * (1.0 + 3.0 * hash(sc + 2.0)) + hash(sc) * 40.0);
-    sky += float3(0.85, 0.85, 1.0) * step(0.965, hash(sc)) * exp(-sd * sd / (srad * srad)) * (0.4 + 0.6 * tw) * saturate((v.y - hor) * 6.0);
+    sky += float3(0.85, 0.85, 1.0) * step(0.965, hash(sc)) * exp(-sd * sd / (srad * srad)) * (0.4 + 0.6 * tw) * (1.0 + 1.2 * gH) * saturate((v.y - hor) * 6.0);
     // shooting star: a smooth tapering streak with a soft round head, fading in and out
     float ss = floor(Time / 7.0), sph = frac(Time / 7.0);
     float2 s0 = float2((hash(float2(ss, 1.0)) - 0.5) * aspect, 0.3 + 0.15 * hash(float2(ss, 2.0)));
@@ -739,7 +752,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float stripes = step(0.0, sin((v.y + Time * 0.02) * 95.0) + (sp.y + 0.02) * 22.0);
     float3 sunCol = lerp(float3(1.0, 0.15, 0.55), float3(1.0, 0.85, 0.3), saturate(sp.y / sunR * 0.5 + 0.5));
     sky += sunCol * smoothstep(sunR, sunR - 0.004, sl) * stripes * 1.3;
-    sky += float3(1.0, 0.3, 0.6) * exp(-max(sl - sunR, 0.0) * 9.0) * 0.35;
+    sky += float3(1.0, 0.3, 0.6) * exp(-max(sl - sunR, 0.0) * 9.0) * (0.22 + 0.3 * gT);   // the bass line warms the sun glow
     // far mountain ridge in front of the sun: dark fill with a neon edge
     // Mountains on the horizon: two ranges, tall at the sides and low in the middle so the sun shows; neon
     // wireframe (contour lines + ribs) on dark rock, the near range brighter.
@@ -754,7 +767,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         float rib = 1.0 - smoothstep(0.0, 0.12, abs(frac(rx * 3.0) - 0.5) * 2.0);
         float3 mc = mr == 0 ? float3(0.95, 0.25, 1.0) : float3(0.35, 0.45, 1.0);
         float edge = exp(-(ridge - v.y) * 260.0);
-        sky = float3(0.03, 0.0, 0.06) + mc * (edge * 0.9 + (contour * 0.25 + rib * 0.15) * u) * (mr == 0 ? 1.0 : 0.6);
+        sky = float3(0.03, 0.0, 0.06) + mc * (edge * (0.9 + 1.2 * gS) + (contour * 0.25 + rib * 0.15) * u) * (mr == 0 ? 1.0 : 0.6);
       }
     }
     glow = sky;
@@ -768,6 +781,9 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float2 core = 1.0 - smoothstep(0.0, fw * 1.4, gd);
       float2 halo = exp(-gd / (fw * 5.0 + 0.015)) * 0.35;
       float ln = max(core.x, core.y) + max(halo.x, halo.y);
+      // kick: a band of light rolls down the floor from the horizon to your feet (~0.5 s), lighting the lines it crosses
+      float kz = 30.0 * (1.0 - gaK / 0.5);
+      ln *= 1.0 + 1.6 * exp(-pow((t - kz) / (1.0 + 0.08 * t), 2.0)) * step(gaK, 0.5);
       float fog = exp(-t * 0.075);
       float3 lc = lerp(float3(1.0, 0.2, 0.8), float3(0.25, 0.85, 1.0), saturate(t * 0.05));
       lc = lerp(lc, float3(0.7, 0.3, 1.0), wall * 0.6);
