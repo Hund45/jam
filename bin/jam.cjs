@@ -14,7 +14,7 @@ const { startAudio, DEFAULT_DEVICE } = require('../lib/audio.cjs');
 const args = process.argv.slice(2);
 if (args.includes('--reload-glow')) { for (const l of require('../lib/glow.cjs').reloadGlow()) console.log('  ' + l); process.exit(0); }
 if (args.includes('--doctor') || args[0] === 'doctor') { require('../lib/doctor.cjs').doctor().then(c => process.exit(c)); return; }
-if (args.includes('--setup-glow')) { for (const l of require('../lib/glow.cjs').setupGlow({ allTabs: args.includes('--all-tabs') })) console.log('  ' + l); process.exit(0); }
+if (args.includes('--setup-glow')) { for (const l of require('../lib/glow.cjs').setupGlow({ allTabs: args.includes('--all-tabs'), startDir: valueOf('--start-dir') ? path.resolve(valueOf('--start-dir')) : '' })) console.log('  ' + l); process.exit(0); }
 if (args.includes('--plain')) ui.setPlain(true);
 if (args.includes('--debug-input')) process.env.JAM_DEBUG_INPUT = '1';
 if (args.includes('-h') || args.includes('--help')) { console.log(HELP()); process.exit(0); }

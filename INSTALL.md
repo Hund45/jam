@@ -27,6 +27,8 @@ plus optional audio-reactive visuals in Windows Terminal.
    `/vibe on` while music plays. `/vibe ring`, `/vibe bloom` and others pick a look; `/vibe off` stops.
    Want the glow in every tab, not just the jam one? `jam --setup-glow --all-tabs` (each new tab then compiles the
    shader, which costs a moment and a little GPU).
+   The jam tab starts in `%USERPROFILE%\jam-projects` (created for you), because the AIs get full access to the
+   folder they start in. To use another folder: `jam --setup-glow --start-dir <folder>`.
 6. **Talk**: run `jam`, pick who's in (space, then enter), and type.
 
 ### If something is off
