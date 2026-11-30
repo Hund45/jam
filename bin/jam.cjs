@@ -33,7 +33,7 @@ const status = new Status();
 const history = [];
 let audioStop = null;
 let audioDevice = DEFAULT_DEVICE;
-const PRESETS = ['calm', 'aurora', 'bloom', 'ripple', 'crt', 'matrix', 'tunnel', 'plasma', 'warp', 'fractal', 'lava', 'grid', 'torus', 'globe', 'cubes', 'helix', 'wave', 'bounce', 'jelly', 'swirl', 'glitch'];   // glow looks; index = shader preset id
+const PRESETS = ['calm', 'aurora', 'bloom', 'ripple', 'crt', 'matrix', 'tunnel', 'plasma', 'warp', 'fractal', 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch'];   // glow looks; index = shader preset id
 status.preset = Math.max(0, PRESETS.indexOf(prefs.get().vibePreset));
 ui.setCommandHints({ '/vibe': [...PRESETS, 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': Object.keys(AIS), '/quit': [] });
 let S; // Session
