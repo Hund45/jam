@@ -353,10 +353,10 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     if (tex.y < top) col.rgb = sv;
     float m3 = 1.0 - smoothstep(0.015, 0.22, distance(col.rgb, bgc));
     if (trails > 0.0 && w > 0.0) {                                  // acid tracers: fading rainbow echoes
-      float2 dir = float2(cos(T * 0.5), sin(T * 0.5)) * px * 3.0 * max(Scale, 1.0);
+      float2 dir = float2(cos(T * 0.5), sin(T * 0.5)) * px * 2.0 * max(Scale, 1.0);
       float3 tr = 0.0;
-      [loop] for (int k3 = 1; k3 <= 3; k3++) tr += max(tsampL(src - dir * k3, bgc) - cellBg(src - dir * k3, top, rowH, cwT, px, bgc), 0.0) * hue(frac(k3 * 0.3 + T * 0.1)) / k3;
-      col.rgb += tr * 0.45 * m3 * w;
+      [loop] for (int k3 = 1; k3 <= 2; k3++) tr += max(tsampL(src - dir * k3, bgc) - cellBg(src - dir * k3, top, rowH, cwT, px, bgc), 0.0) * hue(frac(k3 * 0.3 + T * 0.1)) / (k3 * k3);
+      col.rgb += tr * 0.25 * m3 * w;
     }
     // letters pick up a soft colour; the background art glows behind them
     // only real letters: compared with this cell's own background (grey panels are not text)
