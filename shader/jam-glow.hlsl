@@ -603,7 +603,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float rim = exp(-pow((d - 0.9) / 0.09, 2.0));                // neon ring at the edge
       float core = exp(-d * d * 4.0);
       float halo = exp(-d * 1.4) * 0.3;
-      float trail = step(along, 0.0) * exp(-across * across / (r * r * 0.06)) * saturate(1.0 + along / max(tl, 1e-3)) * 0.7;
+      // the tail starts at the rim (it used to run through the disc as a thin line) and is as wide as a third of the orb
+      float trail = step(along, 0.0) * smoothstep(0.95, 1.6, d) * exp(-across * across / (r * r * 0.1)) * saturate(1.0 + along / max(tl, 1e-3)) * 0.6;
       glow += (oc * (disk * 0.35 + rim * 1.3 + halo + trail) + float3(1, 1, 1) * core * 0.7) * fade * (0.5 + 0.8 * l);
     }
   }
