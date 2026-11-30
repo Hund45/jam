@@ -226,17 +226,17 @@ function printAnswer(ai, text, label) {
 async function runJob(j, { hold = false, handles }) {
   status.start(j.ai, j.effort ? { ...meta(j.ai), label: `${meta(j.ai).label} · ${j.effort}` } : meta(j.ai));
   const bar = rgb(meta(j.ai).color, '│');
-  let lastAt = Date.now(), lastLine = 'started', lastSay = '';
+  let lastAt = Date.now(), lastLine = 'started';
   const says = turnSays[j.ai] = [];
-  const live = step => status.activity(j.ai, (lastSay ? '▸ ' + lastSay + (step ? '  ·  ' : '') : '') + (step || ''));
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
       const t = ev.text.trim();
       lastLine = t.split('\n')[0];
       if (!t.includes('\n') && t.length <= 160) {                  // a status line: live in the footer, kept for the answer
-        says.push(t); lastSay = t;
-        if (!live('')) status.log(`  ${bar} ${rgb(meta(j.ai).color, j.ai.padEnd(7) + '▸')} ${t}`);   // no footer: inline
+        says.push(t);
+        status.activity(j.ai, '');                                   // a new status line: the old step is over
+        if (!status.say(j.ai, t)) status.log(`  ${bar} ${rgb(meta(j.ai).color, j.ai.padEnd(7) + '▸')} ${t}`);   // no footer: inline
         return;
       }
       // a real message mid-turn (e.g. "open this link, enter code X"): it can't wait for the answer, show it now
@@ -246,7 +246,7 @@ async function runJob(j, { hold = false, handles }) {
     }
     lastLine = ev.text;
     watchWrite(j.ai, ev.text);
-    if (!live(ev.text)) status.log(`  ${bar} ${dim(j.ai.padEnd(7) + ev.text)}`);   // tool steps: footer only
+    if (!status.activity(j.ai, ev.text)) status.log(`  ${bar} ${dim(j.ai.padEnd(7) + ev.text)}`);   // tool steps: footer only
   } });
   // Quiet for a minute: say so, so a turn that waits on something (or hangs) never looks like nothing is happening.
   const quiet = setInterval(() => {
