@@ -197,27 +197,35 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     }
     glow *= (0.30 + 0.9 * lvl + 0.4 * bass) * (1.0 + 0.35 * kick);
   } else if (preset == 2.0) {
-    // ---- bloom: glowing orbs, one per slice of the spectrum, floating over the whole window. Each orb has a
-    // bright core, a soft halo and a faint coloured rim; its band makes it swell and shine, kicks pulse them all.
-    [unroll] for (int k2 = 0; k2 < 9; k2++) {
-      float fx = (k2 + 0.5) / 9.0;
+    // ---- bloom: flying through a field of glowing orbs. Each orb is born far away near the centre, small and
+    // dim, and drifts toward us (perspective: x/z), growing and going out of focus until it passes the camera;
+    // then it is reborn far away at a new spot. Flight speed is constant (music-driven speed makes motion jump);
+    // the music drives each orb's size and brightness through its own band, and kicks pulse them all.
+    float2 uv = float2((tex.x - 0.5) * aspect, 0.5 - tex.y);
+    [loop] for (int k2 = 0; k2 < 22; k2++) {
       float sd = hash(float2(k2, 4.2));
-      float2 c = float2(fx + 0.08 * sin(Time * (0.05 + 0.04 * sd) + k2 * 2.1),
-                        0.15 + 0.7 * (0.5 + 0.5 * sin(Time * (0.03 + 0.03 * sd) + k2 * 1.7 + sd * 6.0)));
+      float t = Time * 0.09 + sd;                                 // one trip ~11 s, all orbs out of phase
+      float cyc = floor(t), z = 1.0 - frac(t);                   // z: 1 = far, 0 = at the camera
+      float zz = 0.06 + 1.4 * z;
+      float2 lane = float2(hash(float2(k2, cyc + 0.5)) - 0.5, hash(float2(cyc + 3.3, k2)) - 0.5) * float2(1.6, 1.0);
+      float2 p = lane / zz * 0.35;                                 // projected centre
+      float fx = hash(float2(k2 * 1.7, cyc));                      // which part of the spectrum this orb hears
       float l = 0.0;
-      [unroll] for (int k3 = -2; k3 <= 2; k3++) {
-        float3 s = shaderTexture.SampleLevel(samplerState, float2(saturate(fx + k3 * 0.012), rowY), 0).rgb;
+      [unroll] for (int k3 = -1; k3 <= 1; k3++) {
+        float3 s = shaderTexture.SampleLevel(samplerState, float2(saturate(fx + k3 * 0.015), rowY), 0).rgb;
         l += isData(s) ? s.r : 0.3;
       }
-      l /= 5.0;
-      float r = (0.035 + 0.075 * l) * (1.0 + 0.25 * kick);
-      float2 dv = float2((tex.x - c.x) * aspect, h - c.y);
+      l /= 3.0;
+      float r = (0.010 + 0.016 * l) / zz * (1.0 + 0.3 * kick);
+      float2 dv = uv - p;
       float dd = dot(dv, dv) / (r * r);
-      float core = exp(-dd * 2.0);
-      float halo = 1.0 / (1.0 + dd * 1.5) * smoothstep(40.0, 4.0, dd);
-      float rim = exp(-pow(sqrt(dd) - 1.0, 2.0) * 10.0) * 0.25;
+      if (dd > 60.0) continue;
+      float fade = smoothstep(1.0, 0.8, z) * smoothstep(0.0, 0.15, z);   // fade in far away, out as it passes
+      float focus = saturate(z * 2.0);                                     // near = out of focus: softer core
+      float core = exp(-dd * lerp(0.7, 2.5, focus));
+      float halo = 1.0 / (1.0 + dd * 1.2) * smoothstep(60.0, 6.0, dd);
       float3 oc = palette(fx);
-      glow += (lerp(oc, 1.0, 0.45) * core * 1.3 + oc * (halo * 0.45 + rim)) * (0.25 + 1.0 * l);
+      glow += (lerp(oc, 1.0, 0.4 * focus) * core * lerp(0.6, 1.3, focus) + oc * halo * 0.35) * fade * (0.25 + 1.0 * l);
     }
   } else if (preset == 3.0) {
     // ---- ripple: every kick sends a ring out from the bottom centre (the kick envelope decays = the ring grows) -
