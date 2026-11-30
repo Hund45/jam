@@ -60,6 +60,14 @@ float3 tsamp(float2 uv, float3 bgc) {
   float3 s = shaderTexture.SampleLevel(samplerState, uv, 0).rgb;
   return (isAny(s) || distance(s, BANDK) < 0.03) ? bgc : s;
 }
+// Is the row at y part of jam's prompt box? Raw samples (tsamp maps the band grey to background, so it can never
+// see it) at a few spots across the row; any one band-grey spot is enough.
+bool bandRow(float y) {
+  float xs[5] = { 0.02, 0.25, 0.5, 0.8, 0.97 };
+  [loop] for (int i = 0; i < 5; i++)
+    if (distance(shaderTexture.SampleLevel(samplerState, float2(xs[i], y), 0).rgb, BANDK) < 0.03) return true;
+  return false;
+}
 // Smooth version for moving letters: blends the 4 nearest pixels itself, each checked on its own (a hidden jam
 // cell counts as background), so bent letters stay soft instead of scattering into stray specks.
 float3 tsampL(float2 uv, float3 bgc) {
@@ -113,7 +121,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   if (kind == 3.0) return col;
   // jam's prompt box (the band-grey rows you type in) is a clean zone in every preset: no glow, no tint, nothing
   // moves. White text on grey showed every bit of light and noise. A band row is band-grey at the right edge.
-  if (distance(tsamp(float2(1.0 - 3.0 * px.x, tex.y), bgc), BANDK) < 0.03) return col;
+  if (bandRow((floor(tex.y / px.y) + 0.5) * px.y)) return col;
 
   // Slow drift: the glow is sampled slightly sideways along a noise field, so it flows instead of standing still.
   float drift = (fbm(float2(tex.x * 3.0, tex.y * 2.0 + Time * 0.07)) - 0.5) * 0.06;
@@ -184,8 +192,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float top = rTop - 0.5 * px.y;                                  // exact upper edge of the data row
     float fixN = 1.0;                                               // lines above the data row that stay still
     [loop] for (int nb = 0; nb < 8; nb++) {
-      float3 e = shaderTexture.SampleLevel(samplerState, float2(1.0 - 3.0 * px.x, top - (nb + 0.5) * rowH), 0).rgb;
-      if (distance(e, BANDK) < 0.03) fixN = nb + 1.0;
+      if (bandRow(top - (nb + 0.5) * rowH)) fixN = nb + 1.0;
     }
     float ux = tex.x / cwT, uy = (top - tex.y) / rowH;              // cell / line coordinates (lines count upward)
     float w = smoothstep(fixN, fixN + 1.5, uy);
@@ -485,7 +492,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     const float3 BANDC = float3(36.0, 37.0, 42.0) / 255.0;
     // the whole input band stays still, letters included: its row is band-grey at the window's right edge
     bool ui = distance(col.rgb, BANDC) < 0.03 || distance(bent.rgb, BANDC) < 0.03
-           || distance(tsamp(float2(1.0 - 3.0 * px.x, tex.y), bgc), BANDK) < 0.03;
+           || bandRow((floor(tex.y / px.y) + 0.5) * px.y);
     if (!ui) col.rgb = bent.rgb;
     // letters catch the ring's colour
     float textAmt = saturate(distance(col.rgb, bgc) * 2.5);
