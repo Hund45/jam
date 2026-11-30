@@ -848,10 +848,11 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         float2 qd = abs(pos.xy - ctr) - (hs - rad);
         float sd = length(max(qd, 0.0)) + min(max(qd.x, qd.y), 0.0) - rad;   // px, < 0 inside the LED
         float body = 1.0 - smoothstep(-0.8, 0.8, sd);
-        float inner = saturate(-sd / max(min(hs.x, hs.y), 1.0));    // 0 at the edge .. 1 in the middle
+        float2 rq = (pos.xy - ctr) / max(hs, 1.0);
+        float inner = exp(-dot(rq, rq) * 1.6);                      // smooth oval glow (the box distance made X-shaped creases)
         float spill = exp(-max(sd, 0.0) / (5.0 * sc)) * 0.30 + exp(-max(sd, 0.0) / (16.0 * sc)) * 0.10;
         float e = lit * (1.0 + 0.6 * top + 0.3 * kick);
-        acc += e * (c * (body * (0.5 + 0.5 * inner) + spill) + float3(1.0, 1.0, 1.0) * body * inner * inner * 0.3);
+        acc += e * (c * (body * (0.55 + 0.45 * inner) + spill) + float3(1.0, 1.0, 1.0) * body * inner * inner * 0.25);
         if (db == 0 && ds == 0) acc += (1.0 - lit) * body * c * 0.05;
       }
     }
