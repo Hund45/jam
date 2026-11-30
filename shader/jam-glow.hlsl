@@ -189,6 +189,69 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     col.rgb += m * STRENGTH * mask;
     return col;
   }
+  // ---- ripple: every kick sends a ring of light out from the middle; the previous hit's ring keeps travelling, so
+  // at most two show. jam's first data cells carry: kick counter (B 253), then the age of the last kick and of the
+  // one before (B 254, 8 ms units), so ring motion is smooth. Each ring lies in its own tilted plane (3D ellipse,
+  // near side brighter) and is built like light: a hot white core, a coloured halo, prism-split edges, an uneven
+  // energy texture that breaks into sparks as it fades. It also bends what is behind it (a quick shockwave) and
+  // letters it passes catch its colour for a moment.
+  if (preset == 3.0) {
+    float3 cc = shaderTexture.SampleLevel(samplerState, float2(0.5 * px.x, rowY), 0).rgb;
+    float hit = isCount(cc) ? round(cc.r * 255.0) : 0.0;
+    float cw = 0.0;
+    [loop] for (int q0 = 1; q0 < 64; q0++) {
+      if (!isCount(shaderTexture.SampleLevel(samplerState, float2((q0 + 0.5) * px.x, rowY), 0).rgb)) { cw = q0; break; }
+    }
+    float3 a1 = shaderTexture.SampleLevel(samplerState, float2((cw * 1.5) * px.x, rowY), 0).rgb;
+    float3 a2 = shaderTexture.SampleLevel(samplerState, float2((cw * 2.5) * px.x, rowY), 0).rgb;
+    bool ages = cw > 0.0 && isAge(a1);
+    float age1 = ages ? a1.r * 255.0 * 0.008 : 9.0, age2 = ages ? a2.r * 255.0 * 0.008 : 9.0;
+    float2 dv = float2((tex.x - 0.5) * aspect, h - 0.5);
+    float2 radial = length(dv) > 1e-4 ? normalize(dv) : float2(0, 0);
+    float3 light = 0.0, tint = 0.0;
+    float push = 0.0;                                            // shockwave displacement (screen units)
+    [unroll] for (int rr = 0; rr < 2; rr++) {
+      float age = rr == 0 ? age1 : age2, hh = hit - rr;
+      if (age > 2.0) continue;
+      float3 rc = lerp(hue(frac(hh * 0.618034 + 0.05)), 1.0, 0.1);
+      float th = hh * 2.39996, tilt = 0.45 + 0.75 * hash(float2(hh, 5.1));
+      float ct = cos(th), st = sin(th), squash = cos(tilt);
+      float2 q = float2(dv.x * ct + dv.y * st, -dv.x * st + dv.y * ct);
+      float2 pl = float2(q.x, q.y / squash);                     // back to the ring's flat circle
+      float dist = length(pl), ang = atan2(pl.y, pl.x);
+      float near = 0.5 + 0.5 * (dist > 1e-4 ? pl.y / dist : 0.0) * sin(tilt);
+      float corner = length(float2(0.5 * aspect, 0.5)) / squash;
+      float radius = 0.03 + 1.05 * corner * (1.0 - exp(-age * 1.8));
+      float amp = exp(-age * 1.5) * (1.0 - exp(-age * 40.0));
+      float w = (0.012 + 0.03 * age) * (0.7 + 0.6 * near);
+      float x = (dist - radius) / w;                            // signed distance across the ring, in widths
+      // energy: uneven brightness along the ring; as it fades it breaks up into sparks
+      float energy = 0.55 + 0.45 * vnoise(float2(ang * 6.0 + hh * 13.0, age * 2.0));
+      float breakup = smoothstep(0.15 + 0.55 * age, 0.6 + 0.4 * age, vnoise(float2(ang * 14.0 + hh * 7.0, age * 3.0)) + 0.35);
+      float spark = pow(saturate(vnoise(float2(ang * 70.0 + hh * 3.0, age * 6.0 + dist * 20.0))), 10.0) * 6.0 * smoothstep(0.1, 0.6, age);
+      float shape = energy * lerp(1.0, breakup, saturate(age * 1.2)) * (0.55 + 0.9 * near) * amp;
+      // prism edge: red slightly outside, blue slightly inside
+      float core = exp(-x * x * 6.0);
+      float3 prism = float3(exp(-pow(x - 0.9, 2.0) * 2.0), exp(-x * x * 2.0), exp(-pow(x + 0.9, 2.0) * 2.0));
+      float halo = exp(-x * x * 0.12) * 0.35;
+      light += (float3(1, 1, 1) * core * 0.9 + rc * prism * 0.8 + rc * halo + rc * spark * exp(-x * x * 0.5)) * shape;
+      tint += rc * exp(-x * x * 0.25) * amp * (0.55 + 0.9 * near);
+      push += x * exp(-x * x * 0.5) * amp * w * 0.35;           // pushes outward on the ring's leading edge
+    }
+    // shockwave: sample what is behind with a small outward offset
+    float2 off = radial * push * float2(1.0 / aspect, -1.0);
+    float4 bent = shaderTexture.SampleLevel(samplerState, tex + off, 0);
+    if (isAny(bent.rgb)) bent.rgb = bgc;
+    col.rgb = lerp(col.rgb, bent.rgb, saturate(abs(push) * 400.0));
+    // letters catch the ring's colour
+    float textAmt = saturate(distance(col.rgb, bgc) * 2.5);
+    col.rgb += tint * textAmt * dot(col.rgb, float3(0.3, 0.5, 0.2)) * 0.9;
+    // the light itself (dimmer over text so it stays readable), plus a soft bass floor
+    float m2 = isAny(raw.rgb) ? 1.0 : lerp(0.35, 1.0, mask);
+    float3 g2 = light * m2 + palette(0.08) * bass * bass * exp(-h / 0.12) * 0.5 * mask;
+    col.rgb += g2 * STRENGTH * 1.4;
+    return col;
+  }
   if (mask <= 0.0) return col;
 
   float cloud = fbm(float2(tex.x * 2.2 - Time * 0.03, h * 3.0 - Time * 0.05));   // slow nebula texture
@@ -243,45 +306,6 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float3 oc = palette(fx);
       glow += (lerp(oc, 1.0, 0.4 * focus) * core * lerp(0.6, 1.3, focus) + oc * halo * 0.35) * fade * (0.25 + 1.0 * l);
     }
-  } else if (preset == 3.0) {
-    // ---- ripple: every kick sends one ring out from the bottom; the previous hit's ring keeps travelling, so at
-    // most two rings show. jam's first data cells carry: kick counter (B 253), then the age of the last kick and
-    // of the one before (B 254, 8 ms units). Ring radius follows the age (smooth, 60 Hz from jam), not the
-    // 12-step kick envelope, which made rings jump. Each hit: its own colour and start point.
-    float3 cc = shaderTexture.SampleLevel(samplerState, float2(0.5 * px.x, rowY), 0).rgb;
-    float hit = isCount(cc) ? round(cc.r * 255.0) : 0.0;
-    float cw = 0.0;                                          // width of one cell: where the counter cell ends
-    [loop] for (int q = 1; q < 64; q++) {
-      if (!isCount(shaderTexture.SampleLevel(samplerState, float2((q + 0.5) * px.x, rowY), 0).rgb)) { cw = q; break; }
-    }
-    float3 a1 = shaderTexture.SampleLevel(samplerState, float2((cw * 1.5) * px.x, rowY), 0).rgb;
-    float3 a2 = shaderTexture.SampleLevel(samplerState, float2((cw * 2.5) * px.x, rowY), 0).rgb;
-    bool ages = cw > 0.0 && isAge(a1);
-    float age1 = ages ? a1.r * 255.0 * 0.008 : 9.0, age2 = ages ? a2.r * 255.0 * 0.008 : 9.0;
-    glow = palette(tex.x + drift) * lvl * exp(-h / (0.05 + 0.25 * lvl)) * (0.8 + 0.4 * cloud);   // calm base
-    [unroll] for (int rr = 0; rr < 2; rr++) {
-      float age = rr == 0 ? age1 : age2, hh = hit - rr;
-      if (age > 2.0) continue;
-      float3 rc = lerp(hue(frac(hh * 0.618034 + 0.05)), 1.0, 0.15);
-      // 3D rings from the middle: each hit's ring lies in its own tilted plane (tilt 25..70 degrees, turned to a
-      // new direction per hit, golden angle), so it shows as a turning ellipse; its near side is brighter/thicker.
-      float th = hh * 2.39996;
-      float tilt = 0.45 + 0.75 * hash(float2(hh, 5.1));                     // radians
-      float ct = cos(th), st = sin(th), squash = cos(tilt);
-      float2 dv = float2((tex.x - 0.5) * aspect, h - 0.5);
-      float2 q = float2(dv.x * ct + dv.y * st, -dv.x * st + dv.y * ct);   // into the ring's own axes
-      float2 pl = float2(q.x, q.y / squash);                                // undo the tilt: back to a flat circle
-      float dist = length(pl);
-      float near = 0.5 + 0.5 * (dist > 1e-4 ? pl.y / dist : 0.0) * sin(tilt);   // 1 = side facing us
-      float corner = length(float2(0.5 * aspect, 0.5)) / squash;
-      float radius = 0.03 + 1.05 * corner * (1.0 - exp(-age * 1.8));        // fast out, easing to a stop
-      float amp = exp(-age * 1.7) * (1.0 - exp(-age * 40.0));               // fades as it travels
-      float width = (0.03 + 0.06 * age) * (0.7 + 0.6 * near);
-      float ring = exp(-pow((dist - radius) / width, 2.0)) * (0.55 + 0.9 * near);
-      float fill = exp(-dist / max(radius, 0.05) * 3.0) * exp(-age * 6.0) * 0.3;   // short flash inside
-      glow += rc * (ring * 1.6 + fill) * amp;
-    }
-    glow += palette(0.08) * bass * bass * exp(-h / 0.12) * 0.5;
   }
   // ---- 6..10: pure time effects (no audio yet), behind the text like the others ------------------------------
   float2 cuv = float2((tex.x - 0.5) * aspect, 0.5 - tex.y);    // centred, aspect-correct, y up
