@@ -111,6 +111,9 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   rowY = (floor(rowY / px.y) + 0.5) * px.y;          // a pixel centre: on the edge, colours blend and checks miss
   if (isAny(col.rgb)) col.rgb = bgc;                 // jam's data and marker cells are never shown as such (the data row was visible)
   if (kind == 3.0) return col;
+  // jam's prompt box (the band-grey rows you type in) is a clean zone in every preset: no glow, no tint, nothing
+  // moves. White text on grey showed every bit of light and noise. A band row is band-grey at the right edge.
+  if (distance(tsamp(float2(1.0 - 3.0 * px.x, tex.y), bgc), BANDK) < 0.03) return col;
 
   // Slow drift: the glow is sampled slightly sideways along a noise field, so it flows instead of standing still.
   float drift = (fbm(float2(tex.x * 3.0, tex.y * 2.0 + Time * 0.07)) - 0.5) * 0.06;
