@@ -601,7 +601,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float2 lane = float2(cos(ang) * 0.8, sin(ang) * 0.5) * rad;
       // each orb listens to one part (equal shares, neighbours differ): 0 kick, 1 snare, 2 hat, 3 bass
       int role = k2 & 3;
-      float2 p = lane / zz * 0.35 * (role == 0 ? 1.0 + 0.08 * pK : 1.0);   // kick: a small outward shove
+      float2 p = lane / zz * 0.35;                                 // smooth flight: audio never moves an orb
       float fx = hash(float2(k2 * 1.7, cyc));                      // which part of the spectrum this orb hears
       float l = 0.0;
       [loop] for (int k3 = -1; k3 <= 1; k3++) {
@@ -622,7 +622,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float3 oc = neon[(int)(hash(float2(k2, cyc + 9.1)) * 4.999)];
       if (role == 1) oc = lerp(oc, float3(1, 1, 1), 0.5 * pS);    // snare: flashes toward white
       float disk = smoothstep(1.0, 0.9, d);                        // crisp edge
-      float rim = exp(-pow((d - 0.9) / 0.09, 2.0)) * (role == 2 ? 1.0 + 3.0 * pH : 1.0);   // hat: the neon rim sparkles
+      float rim = exp(-pow((d - 0.9) / 0.09, 2.0)) * (role == 2 ? 1.0 + 3.0 * pH : role == 0 ? 1.0 + 2.0 * pK : 1.0);   // hat sparkles / kick snaps the neon rim
       float core = exp(-d * d * 4.0);
       float halo = exp(-d * 1.4) * 0.3 * (role == 3 ? 0.6 + 1.2 * toneL : 1.0);           // bass: the halo breathes
       // the tail starts at the rim (it used to run through the disc as a thin line) and is as wide as a third of the orb
