@@ -28,7 +28,18 @@ bool isMarker(float3 c) { return isTag(c.g) && abs(c.b - 238.0 / 255.0) < TOL; }
 bool isOff(float3 c) { return isTag(c.g) && abs(c.b - 237.0 / 255.0) < TOL; }
 bool isCount(float3 c) { return isTag(c.g) && abs(c.b - 253.0 / 255.0) < 0.6 / 255.0; }   // first cell: R = kick counter
 bool isAge(float3 c) { return isTag(c.g) && abs(c.b - 254.0 / 255.0) < 0.6 / 255.0; }     // next cells: kick ages
-bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c) || isAge(c); }
+bool isHist(float3 c) { return isTag(c.g) && c.b > 254.5 / 255.0; }                       // memory row
+bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c) || isAge(c) || isHist(c); }
+
+// Shader memory: jam keeps the last HISTN spectrum snapshots in a hidden row above the data row. Cell 0: bands per
+// snapshot (n); cell 1: progress to the next snapshot; then snapshot f (0 = newest) in cells 2 + f*n .. 2 + f*n + n-1.
+#define HISTN 8.0
+float histLevel(float histY, float cw, float n, float f, float x, float pxx) {
+  float c = saturate(x) * (n - 1.0), c0 = floor(c), c1 = min(c0 + 1.0, n - 1.0);
+  float r0 = shaderTexture.SampleLevel(samplerState, float2((2.0 + f * n + c0 + 0.5) * cw * pxx, histY), 0).r;
+  float r1 = shaderTexture.SampleLevel(samplerState, float2((2.0 + f * n + c1 + 0.5) * cw * pxx, histY), 0).r;
+  return lerp(r0, r1, c - c0);
+}
 float3 hue(float x) { return saturate(abs(frac(x + float3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0); }
 float kickOf(float3 c) { return saturate((c.b * 255.0 - 240.0) / 11.0); }
 
@@ -99,6 +110,22 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   bool self = isAny(raw.rgb);
   float preset = presetOf(shaderTexture.SampleLevel(samplerState, float2(0.5, rowY), 0).rgb);
   bool amb = kind == 2.0;
+
+  // Cell width (where the counter cell ends) and the memory row just above the data row (see histLevel).
+  float cw = 0.0;
+  [loop] for (int q = 1; q < 64; q++) {
+    if (!isCount(shaderTexture.SampleLevel(samplerState, float2((q + 0.5) * px.x, rowY), 0).rgb)) { cw = q; break; }
+  }
+  float histY = -1.0, hn = 0.0, hphase = 0.0;
+  if (cw > 0.0 && kind == 1.0) {
+    [loop] for (int q2 = 1; q2 < 96; q2++) {
+      float y = rowY - q2 * px.y;
+      float3 s = shaderTexture.SampleLevel(samplerState, float2(0.5 * cw * px.x, y), 0).rgb;
+      if (isHist(s)) { histY = y; hn = round(s.r * 255.0); break; }
+    }
+    if (histY > 0.0) hphase = shaderTexture.SampleLevel(samplerState, float2(1.5 * cw * px.x, histY), 0).r;
+  }
+  bool hasHist = histY > 0.0 && hn >= 4.0;
 
   // Soft mask: 1 on pure background, fading to 0 on text and UI; anti-aliased glyph edges get a partial glow
   // instead of a dark rim.
@@ -250,10 +277,6 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     // 12-step kick envelope, which made rings jump. Each hit: its own colour and start point.
     float3 cc = shaderTexture.SampleLevel(samplerState, float2(0.5 * px.x, rowY), 0).rgb;
     float hit = isCount(cc) ? round(cc.r * 255.0) : 0.0;
-    float cw = 0.0;                                          // width of one cell: where the counter cell ends
-    [loop] for (int q = 1; q < 64; q++) {
-      if (!isCount(shaderTexture.SampleLevel(samplerState, float2((q + 0.5) * px.x, rowY), 0).rgb)) { cw = q; break; }
-    }
     float3 a1 = shaderTexture.SampleLevel(samplerState, float2((cw * 1.5) * px.x, rowY), 0).rgb;
     float3 a2 = shaderTexture.SampleLevel(samplerState, float2((cw * 2.5) * px.x, rowY), 0).rgb;
     bool ages = cw > 0.0 && isAge(a1);
@@ -273,6 +296,25 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       glow += rc * (ring * 1.6 + fill) * amp;
     }
     glow += palette(0.08) * bass * bass * exp(-h / 0.12) * 0.5;
+  } else if (preset == 6.0) {
+    // ---- waterfall: the music's last second as a glowing spectrogram rising from the bottom. Each snapshot is a
+    // horizontal line of the spectrum; they climb smoothly (the phase cell says how far to the next one) and fade.
+    float span = 0.55;                                         // the history fills the lower 55% of the window
+    if (hasHist && h < span) {
+      float fpos = h / span * (HISTN - 1.0) - hphase;          // 0 = newest snapshot at the bottom edge
+      if (fpos < 0.0) {                                        // below the newest snapshot: blend in the live row
+        glow = palette(tex.x) * lvl * (1.0 + fpos);
+      } else {
+        float f0 = floor(fpos), k = fpos - f0;
+        float l0 = histLevel(histY, cw, hn, f0, tex.x, px.x), l1 = histLevel(histY, cw, hn, min(f0 + 1.0, HISTN - 1.0), tex.x, px.x);
+        float l = lerp(l0, l1, k);
+        float age = h / span;
+        glow = palette(tex.x + 0.15 * age) * pow(saturate(l), 1.4) * (1.0 - age) * 1.6;
+      }
+      glow *= 1.0 + 0.5 * kick;
+    } else if (!hasHist) {
+      glow = palette(tex.x + drift) * lvl * exp(-h / (0.05 + 0.3 * lvl));
+    }
   }
   if (preset >= 1.0) {
     glow *= STRENGTH * mask;
@@ -281,6 +323,13 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     return col;
   }
 
+  // Memory: loud moments linger and sink slowly instead of vanishing (falling peak trails from the snapshots).
+  if (hasHist) {
+    float trail = 0.0;
+    [unroll] for (int f = 0; f < 8; f++)
+      trail = max(trail, histLevel(histY, cw, hn, f, saturate(tex.x + drift), px.x) * pow(0.8, f + hphase));
+    lvl = max(lvl, trail * 0.9);
+  }
   // 1. Bass: one wide warm field breathing up from the whole bottom edge, softly clouded.
   float bassGlow = bass * bass * exp(-h / (0.08 + 0.35 * bass)) * (0.75 + 0.5 * cloud);
   // 2. Spectrum: soft columns in each band's colour, louder = taller, drifting with the cloud.
