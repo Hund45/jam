@@ -58,7 +58,7 @@ float3 tsamp(float2 uv, float3 bgc) {
   // as a marker and leaked as blue ghost dots
   uv = (floor(uv * Resolution) + 0.5) / Resolution;
   float3 s = shaderTexture.SampleLevel(samplerState, uv, 0).rgb;
-  return (isAny(s) || distance(s, BANDK) < 0.03) ? bgc : s;
+  return isAny(s) ? bgc : s;
 }
 // Is the row at y part of jam's prompt box? Raw samples (tsamp maps the band grey to background, so it can never
 // see it) at 9 spots across the row; at least 3 must be band-grey. One spot was not enough: a thin grey glyph
@@ -276,7 +276,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       trails = 1.0;
       float f = fbm(cv * 1.5 + T * 0.02) * 5.0 + r * 2.0 - T * 0.15;
       float band = smoothstep(0.32, 0.5, abs(frac(f) - 0.5));
-      bgv = hue(frac(f * 0.25)) * (0.12 + 0.6 * band) * 0.8;
+      bgv = hue(frac(f * 0.25)) * (0.08 + 0.45 * band) * 0.5;
       tint = hue(frac(ux * 0.02 - T * 0.1));
     } else if (preset == 15.0) {
       // ayahuasca: lines slide like a serpent; glowing vines with scales coil behind a faint woven pattern
@@ -334,7 +334,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       sv = saturate(own + (bestD > 0.004 ? best : 0.0));
       tint = hue(frac(T * 0.05 + floor(uy) * 0.03)) * saturate(bestH * 3.0);
     }
-    if (tex.y < top && distance(col.rgb, BANDK) > 0.03) col.rgb = sv;
+    if (tex.y < top) col.rgb = sv;
     float m3 = 1.0 - smoothstep(0.015, 0.22, distance(col.rgb, bgc));
     if (trails > 0.0 && w > 0.0) {                                  // acid tracers: fading rainbow echoes
       float2 dir = float2(cos(T * 0.5), sin(T * 0.5)) * px * 3.0 * max(Scale, 1.0);
@@ -511,9 +511,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float4 bent = float4(saturate(own3 + tsampL(tex + off, bgc) - sb3), col.a);
     // jam's input band (a solid dark-grey block) must not wobble: bending its hard cell edges looked jaggy
     const float3 BANDC = float3(36.0, 37.0, 42.0) / 255.0;
-    // the whole input band stays still, letters included: its row is band-grey at the window's right edge
-    bool ui = distance(col.rgb, BANDC) < 0.03 || distance(bent.rgb, BANDC) < 0.03
-           || bandRow((floor(tex.y / px.y) + 0.5) * px.y);
+    // the whole input band stays still, letters included (whole band rows; a grey bar elsewhere moves normally)
+    bool ui = bandRow((floor(tex.y / px.y) + 0.5) * px.y);
     if (!ui) col.rgb = bent.rgb;
     // letters catch the ring's colour
     float textAmt = saturate(distance(col.rgb, bgc) * 2.5);
