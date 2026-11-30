@@ -61,12 +61,13 @@ float3 tsamp(float2 uv, float3 bgc) {
   return (isAny(s) || distance(s, BANDK) < 0.03) ? bgc : s;
 }
 // Is the row at y part of jam's prompt box? Raw samples (tsamp maps the band grey to background, so it can never
-// see it) at a few spots across the row; any one band-grey spot is enough.
+// see it) at 9 spots across the row; at least 3 must be band-grey. One spot was not enough: a thin grey glyph
+// (a message's left bar) made 2-pixel strips count as band, and those stayed black (the dark lines).
 bool bandRow(float y) {
-  float xs[5] = { 0.02, 0.25, 0.5, 0.8, 0.97 };
-  [loop] for (int i = 0; i < 5; i++)
-    if (distance(shaderTexture.SampleLevel(samplerState, float2(xs[i], y), 0).rgb, BANDK) < 0.03) return true;
-  return false;
+  int n = 0;
+  [loop] for (int i = 0; i < 9; i++)
+    if (distance(shaderTexture.SampleLevel(samplerState, float2(0.06 + i * 0.11, y), 0).rgb, BANDK) < 0.03) n++;
+  return n >= 3;
 }
 // The line grid: x = exact top edge of jam's data row, y = line height (whole pixels; any error adds up per line).
 float2 lineGrid(float rowY, float2 px) {
