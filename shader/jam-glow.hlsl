@@ -389,18 +389,9 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float2 v = cuv + float2(0.035 * sin(Time * 0.21), 0.0);
     float hor = 0.06 + 0.008 * sin(Time * 0.17);
     float3 d = float3(v.x, v.y - hor, 1.0);
-    // Valley floor: y = -0.35 + K * max(|x| - W, 0)^2. Flat middle first, else the walls (solved exactly).
-    const float K = 0.55, W = 0.9, EYE = 0.35;
-    float a = abs(d.x), t = -1.0;
-    if (d.y < 0.0 && a * (-EYE / d.y) <= W) t = -EYE / d.y;
-    else {
-      float A2 = K * a * a, B2 = -(2.0 * K * a * W + d.y), C2 = K * W * W - EYE;
-      float disc = B2 * B2 - 4.0 * A2 * C2;
-      if (A2 > 1e-5 && disc >= 0.0) {
-        float r1 = (-B2 - sqrt(disc)) / (2.0 * A2), r2 = (-B2 + sqrt(disc)) / (2.0 * A2);
-        if (r1 > 0.0 && a * r1 > W) t = r1; else if (r2 > 0.0 && a * r2 > W) t = r2;
-      }
-    }
+    // Wide open floor 0.35 below the eye, stretching to the horizon (an infinite valley pinched into a slit).
+    const float W = 1e9, EYE = 0.35;
+    float t = d.y < 0.0 ? -EYE / d.y : -1.0;
     float3 sky = 0.0;
     // sky: deep gradient, stars, shooting star
     sky += lerp(float3(0.35, 0.05, 0.35), float3(0.02, 0.0, 0.08), saturate((v.y - hor) * 2.5)) * 0.5;
@@ -421,8 +412,22 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     sky += sunCol * smoothstep(sunR, sunR - 0.004, sl) * stripes * 1.3;
     sky += float3(1.0, 0.3, 0.6) * exp(-max(sl - sunR, 0.0) * 9.0) * 0.35;
     // far mountain ridge in front of the sun: dark fill with a neon edge
-    float ridge = hor + 0.025 + 0.07 * fbm(float2(v.x * 2.2 + 3.0, 1.3)) * smoothstep(0.0, 0.6, abs(v.x) + 0.15);
-    if (v.y < ridge && v.y > hor - 0.002) sky = float3(0.03, 0.0, 0.06) + float3(0.9, 0.2, 1.0) * exp(-(ridge - v.y) * 220.0) * 0.8;
+    // Mountains on the horizon: two ranges, tall at the sides and low in the middle so the sun shows; neon
+    // wireframe (contour lines + ribs) on dark rock, the near range brighter.
+    [unroll] for (int mr = 1; mr >= 0; mr--) {                 // far range first, near range drawn over it
+      float side = smoothstep(0.05, 0.75, abs(v.x));
+      float hgt = (0.03 + 0.20 * side) * (mr == 0 ? 1.0 : 0.7);
+      float rx = v.x * (mr == 0 ? 2.6 : 4.0) + mr * 7.0;
+      float ridge = hor + hgt * (0.35 + 0.65 * fbm(float2(rx, 1.3 + mr)));
+      if (v.y < ridge && v.y > hor - 0.002) {
+        float u = (v.y - hor) / max(ridge - hor, 1e-3);           // 0 at the foot, 1 at the crest
+        float contour = 1.0 - smoothstep(0.0, 0.08, abs(frac(u * 5.0) - 0.5) * 2.0 - 0.0);
+        float rib = 1.0 - smoothstep(0.0, 0.12, abs(frac(rx * 3.0) - 0.5) * 2.0);
+        float3 mc = mr == 0 ? float3(0.95, 0.25, 1.0) : float3(0.35, 0.45, 1.0);
+        float edge = exp(-(ridge - v.y) * 260.0);
+        sky = float3(0.03, 0.0, 0.06) + mc * (edge * 0.9 + (contour * 0.25 + rib * 0.15) * u) * (mr == 0 ? 1.0 : 0.6);
+      }
+    }
     glow = sky;
     if (t > 0.0) {
       float3 P = d * t;
@@ -439,7 +444,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       lc = lerp(lc, float3(0.7, 0.3, 1.0), wall * 0.6);
       float3 ground = float3(0.06, 0.0, 0.1) * fog;                     // dark floor, not see-through
       // the sun mirrored on the floor: a shimmering vertical streak
-      float refl = exp(-abs(v.x) * 22.0) * (0.6 + 0.4 * sin(t * 6.0 - Time * 3.0)) * (1.0 - wall) * exp(-t * 0.05);
+      float refl = exp(-abs(v.x) * 7.0 * (0.4 + 0.15 * t)) * smoothstep(0.2, 0.9, 0.5 + 0.5 * sin(t * 4.0 - Time * 2.0)) * exp(-t * 0.08) * 0.6;   // broad, broken shimmer
       glow = ground + lc * ln * fog * 1.3 + sunCol * refl * 0.45;
       glow += float3(0.6, 0.1, 0.5) * exp(-abs(v.y - hor) * 30.0) * 0.25;   // horizon haze
     }
