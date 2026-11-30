@@ -25,11 +25,13 @@ plus optional audio-reactive visuals in Windows Terminal.
 4. **Check**: `jam --doctor` lists what it found and tells you how to fix anything missing.
 5. **Visuals (optional)**: `jam --setup-glow`, then open a new Windows Terminal tab with the **jam** profile and type
    `/vibe on` while music plays. `/vibe ring`, `/vibe bloom` and others pick a look; `/vibe off` stops.
+   Want the glow in every tab, not just the jam one? `jam --setup-glow --all-tabs` (each new tab then compiles the
+   shader, which costs a moment and a little GPU).
 6. **Talk**: run `jam`, pick who's in (space, then enter), and type.
 
 ### If something is off
 - **An AI CLI isn't found:** jam looks in the usual install folders and on PATH. If yours lives elsewhere, set
-  `JAM_CLAUDE_BIN`, `JAM_CODEX_BIN` or `JAM_AGY_BIN` to the full path of its `.exe`.
+  `JAM_CLAUDE_BIN`, `JAM_CODEX_BIN` or `JAM_GEMINI_BIN` to the full path of its `.exe`.
 - **No audio reaction:** jam captures what your speakers play by default. To pick another input:
   `/vibe device <part of its name>`. `node lib/audio.cjs --list` shows the inputs.
 - **No visuals:** make sure you're in a tab with the **jam** profile, not a plain PowerShell tab. The first tab after

@@ -42,7 +42,8 @@ Multi-line paste works. Every answer shows the model and its token count.
 
 ## Visuals: `/vibe`
 
-Inside a Windows Terminal tab with the **jam** profile (`jam --setup-glow` adds it):
+Inside a Windows Terminal tab with the **jam** profile (`jam --setup-glow` adds it; `jam --setup-glow --all-tabs`
+puts the shader in every tab, so `jam` glows wherever you start it, at the cost of a slower first tab open):
 
 ```
 /vibe on                 start (reacts to whatever your speakers play)
@@ -78,7 +79,7 @@ folder. It hooks into Claude; Codex and Gemini get the same rule in their prompt
 | Gemini | `agy` | experimental: may ignore jam's framing now and then |
 
 jam finds each CLI by checking, in order:
-1. the `JAM_CLAUDE_BIN`, `JAM_CODEX_BIN` and `JAM_AGY_BIN` environment variables;
+1. the `JAM_CLAUDE_BIN`, `JAM_CODEX_BIN` and `JAM_GEMINI_BIN` environment variables;
 2. the usual install folders;
 3. any `.exe` of that name on your PATH.
 
