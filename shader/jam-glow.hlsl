@@ -19,8 +19,8 @@ cbuffer PixelShaderSettings {
 #define TOL      (2.5 / 255.0)
 #define STRENGTH 0.40            // overall glow: calm by default
 
-// G = 3 + 16 * preset (0 calm, 1 aurora, 2 bloom, 3 ripple, 4 crt): jam's cells always have G & 15 == 3.
-bool isTag(float c) { uint g = (uint)round(c * 255.0); return (g & 15u) == 3u && g < 80u; }
+// G = 3 + 16 * preset (0 calm, 1 aurora, 2 bloom, 3 ripple, 4 crt, 5 matrix): jam's cells always have G & 15 == 3.
+bool isTag(float c) { uint g = (uint)round(c * 255.0); return (g & 15u) == 3u && g < 112u; }
 float presetOf(float3 c) { return (float)((uint)round(c.g * 255.0) >> 4); }
 bool isData(float3 c) { return isTag(c.g) && c.b > 239.5 / 255.0 && c.b < 251.5 / 255.0; }
 bool isMarker(float3 c) { return isTag(c.g) && abs(c.b - 238.0 / 255.0) < TOL; }
@@ -102,22 +102,67 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   float h = 1.0 - tex.y;                             // 0 at the bottom edge, 1 at the top
   float aspect = Resolution.x / Resolution.y;
 
-  // ---- crt: scanlines + a soft halo around the text, breathing faintly with the bass -------------------------
+  // ---- crt: an old monitor. Scanlines, a phosphor stripe mask, a fixed soft phosphor glow around the text, a
+  // slow rolling bar, vignette. The music: the bass lifts the screen's brightness a touch, and every kick splits
+  // the colour channels sideways for a moment (a bad-signal jolt), instead of blurring the text.
   if (preset == 4.0) {
+    float split = (0.6 + 2.4 * kick) * px.x;
+    float3 c3;
+    c3.r = shaderTexture.SampleLevel(samplerState, tex + float2(split, 0), 0).r;
+    c3.g = col.g;
+    c3.b = shaderTexture.SampleLevel(samplerState, tex - float2(split, 0), 0).b;
     float3 halo = 0.0;
     [unroll] for (int j = 0; j < 8; j++) {
       float a = j * 0.785398;
-      float2 o = float2(cos(a), sin(a)) * px * (2.5 + 1.5 * bass);
-      float3 s = shaderTexture.SampleLevel(samplerState, tex + o, 0).rgb;
+      float3 s = shaderTexture.SampleLevel(samplerState, tex + float2(cos(a), sin(a)) * px * 2.0, 0).rgb;
       halo += isAny(s) ? 0.0 : max(s - bgc, 0.0);
     }
-    col.rgb += halo / 8.0 * (0.35 + 0.35 * bass + 0.3 * kick);
-    float scan = 0.5 + 0.5 * sin(pos.y * 3.14159 / max(Scale, 1.0) * 1.0);
-    float bars = 0.012 * (0.5 + bass) * exp(-h / 0.6);
-    col.rgb += palette(0.55 + 0.15 * sin(Time * 0.1)) * bars * mask;
-    col.rgb *= 0.93 + 0.07 * scan;
+    c3 = isAny(c3) ? bgc : c3;
+    c3 += halo / 8.0 * 0.25;                          // phosphor glow: constant, does not pump
+    float sc = max(Scale, 1.0);
+    float scan = 0.5 + 0.5 * cos(pos.y * 3.14159 / sc);                       // one dark line every 2 px
+    float3 stripe = float3(1.0, 1.0, 1.0) + 0.06 * float3(cos(pos.x * 2.094), cos(pos.x * 2.094 - 2.094), cos(pos.x * 2.094 + 2.094));
+    float roll = exp(-pow(frac(tex.y - Time * 0.06) - 0.5, 2.0) / 0.004);    // slow bright bar rolling down
+    c3 += float3(0.20, 0.32, 0.26) * (0.025 + 0.03 * bass) * (0.6 + roll) * mask;   // tube glow
+    c3 *= (0.80 + 0.20 * scan) * stripe * (0.97 + 0.06 * bass);
     float2 v = tex - 0.5;
-    col.rgb *= 1.0 - 0.35 * dot(v, v);              // vignette
+    c3 *= 1.0 - 0.55 * dot(v, v);                    // vignette
+    return float4(c3, col.a);
+  }
+  // ---- matrix: falling green glyph rain behind the text; each column's speed and tail follow its band ---------
+  if (preset == 5.0) {
+    if (mask <= 0.0) return col;
+    float sc = max(Scale, 1.0);
+    float2 cs = float2(10.0, 16.0) * sc;                        // glyph cell size in px
+    float2 cell = floor(pos.xy / cs), inC = frac(pos.xy / cs);
+    float rows = Resolution.y / cs.y;
+    float cx = (cell.x + 0.5) * cs.x / Resolution.x;            // this column's place in the spectrum
+    float cl = 0.0;
+    [unroll] for (int k4 = -1; k4 <= 1; k4++) {
+      float3 s = shaderTexture.SampleLevel(samplerState, float2(saturate(cx + k4 * 0.015), rowY), 0).rgb;
+      cl += isData(s) ? s.r : 0.3;
+    }
+    cl /= 3.0;
+    float3 m = 0.0;
+    [unroll] for (int layer = 0; layer < 2; layer++) {         // two drops per column, out of phase
+      float seed = hash(float2(cell.x, 3.1 + layer * 17.0));
+      float speed = (4.0 + 7.0 * seed) * (0.6 + 0.9 * cl);     // rows per second
+      float span = rows * 1.5;
+      float head = frac(Time * speed / span + seed * 5.3 + layer * 0.5) * span - rows * 0.25;
+      float dy = head - cell.y;                                  // > 0: the head already passed this cell
+      float tail = 4.0 + 16.0 * cl;
+      if (dy < 0.0 || dy > tail) continue;
+      float b = exp(-dy / tail * 3.0);
+      float2 sub = floor(inC * float2(3.0, 5.0));
+      bool inGlyph = inC.x > 0.12 && inC.x < 0.88 && inC.y > 0.1 && inC.y < 0.9;
+      float change = floor(Time * (3.0 + 9.0 * hash(cell + 1.7)));              // glyphs flicker to new ones
+      float bit = step(0.45, hash(cell * 1.31 + sub * 0.173 + change * 0.71)) * (inGlyph ? 1.0 : 0.0);
+      float isHead = dy < 1.0 ? 1.0 : 0.0;
+      float3 g = lerp(float3(0.10, 0.95, 0.35), float3(0.80, 1.00, 0.85), isHead);
+      m += g * bit * b * (0.45 + 0.9 * cl) * (1.0 + isHead * (0.6 + 1.2 * kick));
+    }
+    m += float3(0.0, 0.10, 0.04) * bass * bass * exp(-h / 0.2);  // faint green floor glow
+    col.rgb += m * STRENGTH * mask;
     return col;
   }
   if (mask <= 0.0) return col;
@@ -126,31 +171,44 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   float3 glow = 0.0;
 
   if (preset == 1.0) {
-    // ---- aurora: green/violet curtains hanging in the upper half, swaying with the mids, brighter with bass ----
-    float sway = fbm(float2(tex.x * 1.6 + Time * 0.04, Time * 0.03)) - 0.5;
-    float band = 0.62 + 0.18 * sway + 0.06 * sin(tex.x * 7.0 + Time * 0.3);
-    float fold = 0.5 + 0.5 * sin(tex.x * 38.0 + 6.0 * fbm(float2(tex.x * 4.0, Time * 0.08)));
-    float curtain = exp(-pow((h - band) / (0.10 + 0.12 * lvl), 2.0)) * (0.35 + 0.65 * fold);
-    float rays = exp(-max(h - band, 0.0) * 6.0) * step(band, h) * fold * 0.5;   // rays fading upward
-    float3 ac = lerp(float3(0.20, 0.95, 0.55), float3(0.55, 0.35, 1.00), saturate(h * 1.3 - 0.35 + 0.3 * sway));
-    glow = ac * (curtain + rays) * (0.35 + 0.9 * lvl + 0.5 * bass) * (1.0 + 0.4 * kick);
-    glow += float3(0.10, 0.35, 0.30) * bass * bass * exp(-h / 0.15) * 0.6;   // faint ground light
+    // ---- aurora: two soft curtains of vertical rays. Each has a slowly waving lower edge and fades upward; no
+    // thin ribbon (that read as a snake). Louder = taller and brighter rays, bass = brighter, kick = a shimmer.
+    [unroll] for (int a2 = 0; a2 < 2; a2++) {
+      float o = a2 * 3.7;
+      float edge = 0.30 + 0.10 * a2 + 0.14 * (fbm(float2(tex.x * 0.9 + o + Time * 0.025, o)) - 0.5);
+      float d = h - edge;
+      float reach = 0.18 + 0.35 * lvl + 0.10 * a2;
+      float body = d > 0.0 ? exp(-d / reach) : exp(d * 18.0);               // fades up; soft underside
+      float ray = vnoise(float2(tex.x * aspect * 40.0 + o + Time * 0.15, d * 1.2 - Time * 0.05));
+      ray = 0.35 + 0.65 * ray * ray;                                         // vertical streaks
+      float3 ac = a2 == 0 ? lerp(float3(0.15, 0.95, 0.55), float3(0.35, 0.55, 1.0), saturate(d * 2.0))
+                          : lerp(float3(0.55, 0.30, 1.00), float3(0.95, 0.35, 0.70), saturate(d * 2.0));
+      glow += ac * body * ray * (a2 == 0 ? 1.0 : 0.6);
+    }
+    glow *= (0.30 + 0.9 * lvl + 0.4 * bass) * (1.0 + 0.35 * kick);
   } else if (preset == 2.0) {
-    // ---- bloom: soft round lights, one per region of the spectrum, swelling with their band and on kicks -------
-    [unroll] for (int k2 = 0; k2 < 6; k2++) {
-      float fx = (k2 + 0.5) / 6.0;
-      float2 c = float2(fx + 0.06 * sin(Time * 0.11 + k2 * 2.1), 0.25 + 0.4 * (0.5 + 0.5 * sin(Time * 0.07 + k2 * 1.7)));
+    // ---- bloom: glowing orbs, one per slice of the spectrum, floating over the whole window. Each orb has a
+    // bright core, a soft halo and a faint coloured rim; its band makes it swell and shine, kicks pulse them all.
+    [unroll] for (int k2 = 0; k2 < 9; k2++) {
+      float fx = (k2 + 0.5) / 9.0;
+      float sd = hash(float2(k2, 4.2));
+      float2 c = float2(fx + 0.08 * sin(Time * (0.05 + 0.04 * sd) + k2 * 2.1),
+                        0.15 + 0.7 * (0.5 + 0.5 * sin(Time * (0.03 + 0.03 * sd) + k2 * 1.7 + sd * 6.0)));
       float l = 0.0;
       [unroll] for (int k3 = -2; k3 <= 2; k3++) {
-        float3 s = shaderTexture.SampleLevel(samplerState, float2(saturate(fx + k3 * 0.02), rowY), 0).rgb;
-        l += isData(s) ? s.r : 0.35;
+        float3 s = shaderTexture.SampleLevel(samplerState, float2(saturate(fx + k3 * 0.012), rowY), 0).rgb;
+        l += isData(s) ? s.r : 0.3;
       }
       l /= 5.0;
-      float r = 0.07 + 0.14 * l + 0.05 * kick;
-      float2 d = float2((tex.x - c.x) * aspect, h - c.y);
-      glow += palette(fx) * exp(-dot(d, d) / (r * r)) * (0.25 + 1.1 * l);
+      float r = (0.035 + 0.075 * l) * (1.0 + 0.25 * kick);
+      float2 dv = float2((tex.x - c.x) * aspect, h - c.y);
+      float dd = dot(dv, dv) / (r * r);
+      float core = exp(-dd * 2.0);
+      float halo = 1.0 / (1.0 + dd * 1.5) * smoothstep(40.0, 4.0, dd);
+      float rim = exp(-pow(sqrt(dd) - 1.0, 2.0) * 10.0) * 0.25;
+      float3 oc = palette(fx);
+      glow += (lerp(oc, 1.0, 0.45) * core * 1.3 + oc * (halo * 0.45 + rim)) * (0.25 + 1.0 * l);
     }
-    glow *= 0.8 + 0.4 * cloud;
   } else if (preset == 3.0) {
     // ---- ripple: every kick sends a ring out from the bottom centre (the kick envelope decays = the ring grows) -
     float2 d = float2((tex.x - 0.5) * aspect, h + 0.05);

@@ -32,8 +32,9 @@ const status = new Status();
 const history = [];
 let audioStop = null;
 let audioDevice = DEFAULT_DEVICE;
-const PRESETS = ['calm', 'aurora', 'bloom', 'ripple', 'crt'];   // glow looks; index = shader preset id
+const PRESETS = ['calm', 'aurora', 'bloom', 'ripple', 'crt', 'matrix'];   // glow looks; index = shader preset id
 status.preset = Math.max(0, PRESETS.indexOf(prefs.get().vibePreset));
+ui.setCommandHints({ '/vibe': [...PRESETS, 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': Object.keys(AIS), '/quit': [] });
 let S; // Session
 const meta = ai => AIS[ai];
 const tag = ai => rgb(meta(ai).color, meta(ai).label);
@@ -131,7 +132,7 @@ In the conversation:
   /brief                  show the brief · /tokens token use per AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to computer audio in the equalizer row (default: ${DEFAULT_DEVICE})
-  /vibe calm|aurora|bloom|ripple|crt   pick the glow's look · /vibe next cycles (saved)
+  /vibe calm|aurora|bloom|ripple|crt|matrix   pick the glow's look · /vibe next cycles (saved)
   esc                     stop the AIs that are working`;
 }
 
