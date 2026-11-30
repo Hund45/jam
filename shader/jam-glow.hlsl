@@ -60,14 +60,25 @@ float3 tsamp(float2 uv, float3 bgc) {
   float3 s = shaderTexture.SampleLevel(samplerState, uv, 0).rgb;
   return (isAny(s) || distance(s, BANDK) < 0.03) ? bgc : s;
 }
-// The background colour of the character cell under uv (jam's panels are grey, the gaps black): read at the
-// cell's two top corners, the darker one (a glyph rarely reaches both). Moving text moves only the letters'
-// difference from this, so cell backgrounds stay put and nothing leaves holes.
+// The background colour of the character cell under uv (jam's panels are grey, the gaps black): its four corners
+// vote, the colour most of them share wins, so a letter (or its ClearType fringe) touching a corner cannot
+// fool it. Moving text moves only the letters' difference from this, so backgrounds stay put, no holes.
 float3 cellBg(float2 uv, float top, float rowH, float cwT, float2 px, float3 bgc) {
   float x0 = floor(uv.x / cwT) * cwT;
-  float cy = top - (floor((top - uv.y) / rowH) + 1.0) * rowH + 0.75 * px.y;
-  float3 a = tsamp(float2(x0 + 0.75 * px.x, cy), bgc), b = tsamp(float2(x0 + cwT - 0.75 * px.x, cy), bgc);
-  return dot(a, 1.0) <= dot(b, 1.0) ? a : b;
+  float y0 = top - (floor((top - uv.y) / rowH) + 1.0) * rowH;
+  float3 c[4];
+  c[0] = tsamp(float2(x0 + 0.75 * px.x, y0 + 0.75 * px.y), bgc);
+  c[1] = tsamp(float2(x0 + cwT - 0.75 * px.x, y0 + 0.75 * px.y), bgc);
+  c[2] = tsamp(float2(x0 + 0.75 * px.x, y0 + rowH - 0.75 * px.y), bgc);
+  c[3] = tsamp(float2(x0 + cwT - 0.75 * px.x, y0 + rowH - 0.75 * px.y), bgc);
+  float3 best = c[0]; float bv = -1.0;
+  [unroll] for (int i = 0; i < 4; i++) {
+    float v = 0.0;
+    [unroll] for (int j = 0; j < 4; j++) v += distance(c[i], c[j]) < 0.01 ? 1.0 : 0.0;
+    v -= dot(c[i], 1.0) * 0.01;                                     // a tie: the darker one
+    if (v > bv) { bv = v; best = c[i]; }
+  }
+  return best;
 }
 
 // Audio is carried by the hidden data row in jam's footer, so the shader does not
@@ -282,11 +293,11 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         if (floor(sy) == m) {
           float2 sp = float2(tex.x, top - sy * rowH);
           float3 c = tsamp(sp, bgc) - cellBg(sp, top, rowH, cwT, px, bgc);   // the letter only
-          float dd = length(c);
+          float dd = dot(c, float3(0.3, 0.5, 0.2));                 // brighter = letter; dark fringes never win
           if (dd > bestD) { bestD = dd; best = c; bestH = hp; }
         }
       }
-      sv = saturate(own + (bestD > 0.0 ? best : 0.0));
+      sv = saturate(own + (bestD > 0.004 ? best : 0.0));
       tint = hue(frac(T * 0.05 + floor(uy) * 0.03)) * saturate(bestH * 3.0);
     }
     if (tex.y < top && distance(col.rgb, BANDK) > 0.03) col.rgb = sv;
