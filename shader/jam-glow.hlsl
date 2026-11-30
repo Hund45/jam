@@ -263,15 +263,21 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float age = rr == 0 ? age1 : age2, hh = hit - rr;
       if (age > 2.0) continue;
       float3 rc = lerp(hue(frac(hh * 0.618034 + 0.05)), 1.0, 0.15);
-      // From the middle of the window; each hit starts slightly off-centre in a new direction (golden angle).
+      // 3D rings from the middle: each hit's ring lies in its own tilted plane (tilt 25..70 degrees, turned to a
+      // new direction per hit, golden angle), so it shows as a turning ellipse; its near side is brighter/thicker.
       float th = hh * 2.39996;
-      float2 org = 0.10 * float2(cos(th), sin(th));
-      float dist = length(float2((tex.x - 0.5) * aspect, h - 0.5) - org);
-      float corner = length(float2(0.5 * aspect, 0.5));
+      float tilt = 0.45 + 0.75 * hash(float2(hh, 5.1));                     // radians
+      float ct = cos(th), st = sin(th), squash = cos(tilt);
+      float2 dv = float2((tex.x - 0.5) * aspect, h - 0.5);
+      float2 q = float2(dv.x * ct + dv.y * st, -dv.x * st + dv.y * ct);   // into the ring's own axes
+      float2 pl = float2(q.x, q.y / squash);                                // undo the tilt: back to a flat circle
+      float dist = length(pl);
+      float near = 0.5 + 0.5 * (dist > 1e-4 ? pl.y / dist : 0.0) * sin(tilt);   // 1 = side facing us
+      float corner = length(float2(0.5 * aspect, 0.5)) / squash;
       float radius = 0.03 + 1.05 * corner * (1.0 - exp(-age * 1.8));        // fast out, easing to a stop
       float amp = exp(-age * 1.7) * (1.0 - exp(-age * 40.0));               // fades as it travels
-      float width = 0.03 + 0.06 * age;
-      float ring = exp(-pow((dist - radius) / width, 2.0));
+      float width = (0.03 + 0.06 * age) * (0.7 + 0.6 * near);
+      float ring = exp(-pow((dist - radius) / width, 2.0)) * (0.55 + 0.9 * near);
       float fill = exp(-dist / max(radius, 0.05) * 3.0) * exp(-age * 6.0) * 0.3;   // short flash inside
       glow += rc * (ring * 1.6 + fill) * amp;
     }
