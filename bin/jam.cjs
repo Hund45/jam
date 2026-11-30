@@ -569,6 +569,8 @@ async function handle(line) {
         if (PRESETS.includes(first) || first === 'next') {          // /vibe aurora · /vibe next: switch the glow's look
           status.preset = first === 'next' ? (status.preset + 1) % PRESETS.length : PRESETS.indexOf(first);
           prefs.set({ vibePreset: PRESETS[status.preset] });
+          // the live shader carries only this preset (fast to compile in every new tab): swap it in
+          if (glowActive()) try { require('../lib/glow.cjs').reloadGlow(status.preset); } catch {}
           status.log(dim(`  vibe preset: ${PRESETS[status.preset]}${glowActive() ? '' : ' (shows in the jam tab with the shader)'}`));
           if (audioStop) { status.setVibeEnabled(true); return true; }   // already on: restart the tick (ripple runs at 60 Hz)
           args = args.slice(first.length).trim(); first = /^\S+/.exec(args)?.[0]?.toLowerCase() || ''; mode = 'on';
@@ -590,7 +592,7 @@ async function handle(line) {
         if (audioStop) audioStop();
         if (status.vibe) status.setVibeEnabled(false);
         const glow = glowActive();                                  // inside the Windows Terminal jam profile: shader glow
-        if (glow) try { const g = require('../lib/glow.cjs'); if (g.glowStale()) g.reloadGlow(); } catch {}   // pick up shader edits
+        if (glow) try { const g = require('../lib/glow.cjs'); if (g.glowStale() || g.livePreset() !== status.preset) g.reloadGlow(status.preset); } catch {}   // pick up shader edits
         status.log(dim(`  vibe on · ${audioDevice}${glow ? ' · shader glow' : ' · meter (for the glow: jam --setup-glow, then open the jam tab)'}`));
         status.setVibeEnabled(true);
         if (status.setGlow) status.setGlow(glow);

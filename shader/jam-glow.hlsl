@@ -73,19 +73,17 @@ float3 tsampL(float2 uv, float3 bgc) {
 float3 cellBg(float2 uv, float top, float rowH, float cwT, float2 px, float3 bgc) {
   float x0 = floor(uv.x / cwT) * cwT;
   float y0 = top - (floor((top - uv.y) / rowH) + 1.0) * rowH;
-  float3 c[4];
-  c[0] = tsamp(float2(x0 + 0.75 * px.x, y0 + 0.75 * px.y), bgc);
-  c[1] = tsamp(float2(x0 + cwT - 0.75 * px.x, y0 + 0.75 * px.y), bgc);
-  c[2] = tsamp(float2(x0 + 0.75 * px.x, y0 + rowH - 0.75 * px.y), bgc);
-  c[3] = tsamp(float2(x0 + cwT - 0.75 * px.x, y0 + rowH - 0.75 * px.y), bgc);
-  float3 best = c[0]; float bv = -1.0;
-  [unroll] for (int i = 0; i < 4; i++) {
-    float v = 0.0;
-    [unroll] for (int j = 0; j < 4; j++) v += distance(c[i], c[j]) < 0.01 ? 1.0 : 0.0;
-    v -= dot(c[i], 1.0) * 0.01;                                     // a tie: the darker one
-    if (v > bv) { bv = v; best = c[i]; }
-  }
-  return best;
+  float3 c0 = tsamp(float2(x0 + 0.75 * px.x, y0 + 0.75 * px.y), bgc);
+  float3 c1 = tsamp(float2(x0 + cwT - 0.75 * px.x, y0 + 0.75 * px.y), bgc);
+  float3 c2 = tsamp(float2(x0 + 0.75 * px.x, y0 + rowH - 0.75 * px.y), bgc);
+  float3 c3 = tsamp(float2(x0 + cwT - 0.75 * px.x, y0 + rowH - 0.75 * px.y), bgc);
+  // two corners that agree win (a letter rarely touches both); otherwise the darkest
+  if (distance(c0, c1) < 0.01 || distance(c0, c2) < 0.01 || distance(c0, c3) < 0.01) return c0;
+  if (distance(c1, c2) < 0.01 || distance(c1, c3) < 0.01) return c1;
+  if (distance(c2, c3) < 0.01) return c2;
+  float3 m = dot(c0, 1.0) < dot(c1, 1.0) ? c0 : c1;
+  m = dot(m, 1.0) < dot(c2, 1.0) ? m : c2;
+  return dot(m, 1.0) < dot(c3, 1.0) ? m : c3;
 }
 
 // Audio is carried by the hidden data row in jam's footer, so the shader does not
@@ -119,14 +117,14 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
 
   // Level under this x, blurred sideways so bands melt together; plus the bass and the kick.
   float lvl = 0.0, wsum = 0.0;
-  [unroll] for (int k = -6; k <= 6; k++) {
+  [loop] for (int k = -6; k <= 6; k++) {
     float w = exp(-k * k / 14.0);
     float3 s = shaderTexture.SampleLevel(samplerState, float2(saturate(tex.x + drift + k * 0.018), rowY), 0).rgb;
     if (isData(s)) { lvl += s.r * w; wsum += w; }
   }
   lvl = wsum > 0.0 ? lvl / wsum : 0.0;
   float bass = 0.0, bn = 0.0;
-  [unroll] for (int b = 0; b < 4; b++) {
+  [loop] for (int b = 0; b < 4; b++) {
     float3 s = shaderTexture.SampleLevel(samplerState, float2(0.03 + b * 0.05, rowY), 0).rgb;
     if (isData(s)) { bass += s.r; bn += 1.0; }
   }
@@ -156,6 +154,9 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   }
   float3 pcell = shaderTexture.SampleLevel(samplerState, float2((kind == 1.0 ? cw0 * 3.5 : 0.5) * px.x, rowY), 0).rgb;
   if ((kind != 1.0 || cw0 > 0.0) && isPresetCell(pcell)) preset = round(pcell.r * 255.0);
+#ifdef FIXED_PRESET
+  preset = FIXED_PRESET;
+#endif
 
   // ---- moving text: 16 wave, 17 bounce, 18 jelly, 20 glitch, and the trips 10 shrooms, 12 dmt, 13 acid,
   // 15 ayahuasca, 19 mescaline. The terminal's own text is resampled through one smooth warp field, so letters
@@ -256,7 +257,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       su.x -= 0.5 * sin(uy * 0.55 - T * 1.1 + sin(ux * 0.04 + T * 0.3));
       su.y -= 0.08 * sin(ux * 0.35 - T * 1.8);
       bgv = 0.0;
-      [unroll] for (int s4 = 0; s4 < 4; s4++) {
+      [loop] for (int s4 = 0; s4 < 4; s4++) {
         float y0 = 0.28 * sin(cv.x * 2.0 * (1.0 + 0.3 * s4) + T * (0.4 + 0.1 * s4) + s4 * 1.7) + (s4 - 1.5) * 0.15;
         float dd = abs(cv.y - y0);
         float body = exp(-dd * dd / 0.0012);
@@ -291,7 +292,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     if (bounceL > 0.0) {
       // each line moves rigidly; a pixel shows whichever of the nearby lines now covers it (no clipping)
       float3 best = 0.0; float bestD = -1.0, bestH = 0.0;
-      [unroll] for (int mm = -1; mm <= 1; mm++) {
+      [loop] for (int mm = -1; mm <= 1; mm++) {
         float m = floor(uy) + mm;
         float p = frac(T * 0.3 - ux * 0.022 + hash(float2(m, 9.1)));
         float hp = p < 0.25 ? sin(p / 0.25 * 3.14159) : 0.0;
@@ -312,7 +313,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     if (trails > 0.0 && w > 0.0) {                                  // acid tracers: fading rainbow echoes
       float2 dir = float2(cos(T * 0.5), sin(T * 0.5)) * px * 3.0 * max(Scale, 1.0);
       float3 tr = 0.0;
-      [unroll] for (int k3 = 1; k3 <= 3; k3++) tr += max(tsampL(src - dir * k3, bgc) - cellBg(src - dir * k3, top, rowH, cwT, px, bgc), 0.0) * hue(frac(k3 * 0.3 + T * 0.1)) / k3;
+      [loop] for (int k3 = 1; k3 <= 3; k3++) tr += max(tsampL(src - dir * k3, bgc) - cellBg(src - dir * k3, top, rowH, cwT, px, bgc), 0.0) * hue(frac(k3 * 0.3 + T * 0.1)) / k3;
       col.rgb += tr * 0.45 * m3 * w;
     }
     // letters pick up a soft colour; the background art glows behind them
@@ -336,7 +337,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     c3.g = col.g;
     c3.b = shaderTexture.SampleLevel(samplerState, tex - float2(split, 0), 0).b;
     float3 halo = 0.0;
-    [unroll] for (int j = 0; j < 8; j++) {
+    [loop] for (int j = 0; j < 8; j++) {
       float a = j * 0.785398;
       float3 s = shaderTexture.SampleLevel(samplerState, tex + float2(cos(a), sin(a)) * px * 2.0, 0).rgb;
       halo += isAny(s) ? 0.0 : max(s - bgc, 0.0);
@@ -365,7 +366,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float rows = Resolution.y / cs.y;
     float cx = (cell.x + 0.5) * cs.x / Resolution.x;            // this column's place in the spectrum
     float cl = 0.0;
-    [unroll] for (int k4 = -1; k4 <= 1; k4++) {
+    [loop] for (int k4 = -1; k4 <= 1; k4++) {
       float3 s = shaderTexture.SampleLevel(samplerState, float2(saturate(cx + k4 * 0.015), rowY), 0).rgb;
       cl += isData(s) ? s.r : 0.3;
     }
@@ -376,7 +377,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     // flash the leading glyphs.
     static const uint GLYPHS[14] = { 31599u, 11415u, 29671u, 29391u, 23497u, 31183u, 29330u, 31727u, 23370u, 29642u, 23118u, 29842u, 11949u, 20335u };
     float3 m = 0.0;
-    [unroll] for (int layer = 0; layer < 2; layer++) {         // two drops per column, out of phase
+    [loop] for (int layer = 0; layer < 2; layer++) {         // two drops per column, out of phase
       float seed = hash(float2(cell.x, 3.1 + layer * 17.0));
       if (hash(float2(cell.x, 9.7 + layer)) < 0.35) continue;    // not every column rains
       float speed = 5.0 + 9.0 * seed;                            // rows per second, fixed per column
@@ -430,7 +431,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float2 radial = length(dv) > 1e-4 ? normalize(dv) : float2(0, 0);
     float3 light = 0.0, tint = 0.0;
     float push = 0.0;                                            // shockwave displacement (screen units)
-    [unroll] for (int rr = 0; rr < 2; rr++) {
+    [loop] for (int rr = 0; rr < 2; rr++) {
       float age = rr == 0 ? age1 : age2, hh = hit - rr;
       if (age > 2.0) continue;
       float3 rc = lerp(hue(frac(hh * 0.618034 + 0.05)), 1.0, 0.1);
@@ -493,7 +494,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   if (preset == 1.0) {
     // ---- aurora: two soft curtains of vertical rays. Each has a slowly waving lower edge and fades upward; no
     // thin ribbon (that read as a snake). Louder = taller and brighter rays, bass = brighter, kick = a shimmer.
-    [unroll] for (int a2 = 0; a2 < 2; a2++) {
+    [loop] for (int a2 = 0; a2 < 2; a2++) {
       float o = a2 * 3.7;
       float edge = 0.30 + 0.10 * a2 + 0.14 * (fbm(float2(tex.x * 0.9 + o + Time * 0.025, o)) - 0.5);
       float d = h - edge;
@@ -521,7 +522,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float2 p = lane / zz * 0.35;                                 // projected centre
       float fx = hash(float2(k2 * 1.7, cyc));                      // which part of the spectrum this orb hears
       float l = 0.0;
-      [unroll] for (int k3 = -1; k3 <= 1; k3++) {
+      [loop] for (int k3 = -1; k3 <= 1; k3++) {
         float3 s = shaderTexture.SampleLevel(samplerState, float2(saturate(fx + k3 * 0.015), rowY), 0).rgb;
         l += isData(s) ? s.r : 0.3;
       }
@@ -559,7 +560,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     glow = wpal(v * 0.125 + 0.5 + Time * 0.02) * (0.55 + 0.25 * sin(v * 1.5)) * 1.2;
   } else if (preset == 8.0) {
     // warp: three layers of stars streaking out of the centre, hyperspace style.
-    [unroll] for (int L = 0; L < 3; L++) {
+    [loop] for (int L = 0; L < 3; L++) {
       float z = frac(Time * 0.25 + L / 3.0);                   // each layer cycles from far to near
       float sc = lerp(18.0, 1.5, z);
       float2 g = cuv * sc + L * 7.31;
@@ -632,7 +633,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     // far mountain ridge in front of the sun: dark fill with a neon edge
     // Mountains on the horizon: two ranges, tall at the sides and low in the middle so the sun shows; neon
     // wireframe (contour lines + ribs) on dark rock, the near range brighter.
-    [unroll] for (int mr = 1; mr >= 0; mr--) {                 // far range first, near range drawn over it
+    [loop] for (int mr = 1; mr >= 0; mr--) {                 // far range first, near range drawn over it
       float side = smoothstep(0.05, 0.75, abs(v.x));
       float hgt = (0.03 + 0.20 * side) * (mr == 0 ? 1.0 : 0.7);
       float rx = v.x * (mr == 0 ? 2.6 : 4.0) + mr * 7.0;
