@@ -12,6 +12,7 @@ const { rgb, dim, bold, md, Status } = ui;
 const { startAudio, DEFAULT_DEVICE } = require('../lib/audio.cjs');
 
 const args = process.argv.slice(2);
+if (args.includes('--reload-glow')) { for (const l of require('../lib/glow.cjs').reloadGlow()) console.log('  ' + l); process.exit(0); }
 if (args.includes('--setup-glow')) { for (const l of require('../lib/glow.cjs').setupGlow()) console.log('  ' + l); process.exit(0); }
 if (args.includes('--plain')) ui.setPlain(true);
 if (args.includes('--debug-input')) process.env.JAM_DEBUG_INPUT = '1';
@@ -588,6 +589,7 @@ async function handle(line) {
         if (audioStop) audioStop();
         if (status.vibe) status.setVibeEnabled(false);
         const glow = glowActive();                                  // inside the Windows Terminal jam profile: shader glow
+        if (glow) try { const g = require('../lib/glow.cjs'); if (g.glowStale()) g.reloadGlow(); } catch {}   // pick up shader edits
         status.log(dim(`  vibe on · ${audioDevice}${glow ? ' · shader glow' : ' · meter (for the glow: jam --setup-glow, then open the jam tab)'}`));
         status.setVibeEnabled(true);
         if (status.setGlow) status.setGlow(glow);

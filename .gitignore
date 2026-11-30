@@ -4,3 +4,4 @@ spike/*.ndjson
 research/.codex-log.txt
 # scratch folder the AIs play in during tests
 trials/
+shader/jam-glow.live-*.hlsl
