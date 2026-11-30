@@ -383,25 +383,65 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float rim = smoothstep(0.55, 0.9, field) * (1.0 - blob);
     glow = lerp(palette(0.05), palette(0.25), saturate(field - 1.0)) * blob * 0.9 + palette(0.1) * rim * 0.5;
   } else if (preset == 11.0) {
-    // grid: synthwave. A neon grid floor rushing toward you under a striped setting sun.
-    float hor = 0.08;
-    if (cuv.y < hor) {
-      float3 d = float3(cuv.x, cuv.y - hor - 0.001, 1.0);
-      float t = -0.35 / d.y;                                     // floor 0.35 below the eye
-      float2 g = float2(d.x * t, t + Time * 1.6);
-      float2 fw = fwidth(g) * 1.2;
-      float2 gl = 1.0 - smoothstep(0.0, fw + 0.02, abs(frac(g * 0.5) - 0.5) * 2.0 - 0.0);
-      float line2 = max(gl.x, gl.y);
-      float fog = exp(-t * 0.12);
-      glow = lerp(float3(1.0, 0.2, 0.75), float3(0.2, 0.9, 1.0), saturate(t * 0.06)) * line2 * fog * 1.4;
-      glow += float3(0.5, 0.1, 0.4) * exp(-(hor - cuv.y) * 18.0) * 0.5;   // horizon haze
-    } else {
-      float2 sp = cuv - float2(0.0, hor + 0.18);
-      float sun = smoothstep(0.2, 0.19, length(sp));
-      float stripes = step(0.0, sin((cuv.y - Time * 0.03) * 90.0) + (sp.y + 0.05) * 18.0);
-      glow = lerp(float3(1.0, 0.25, 0.55), float3(1.0, 0.8, 0.3), saturate(sp.y * 3.0 + 0.6)) * sun * stripes;
-      glow += float3(0.6, 0.15, 0.5) * exp(-length(sp) * 4.0) * 0.35;
-      glow += float3(0.8, 0.85, 1.0) * step(0.997, hash(floor(cuv * 220.0))) * (0.5 + 0.5 * sin(Time * 2.0 + hash(floor(cuv * 220.0)) * 30.0));
+    // grid: synthwave valley. A neon grid floor rushes toward you between gridded hills that rise on both sides;
+    // a striped sun sets behind a far mountain ridge and is mirrored on the floor; stars twinkle, a shooting star
+    // now and then; the camera sways gently.
+    float2 v = cuv + float2(0.035 * sin(Time * 0.21), 0.0);
+    float hor = 0.06 + 0.008 * sin(Time * 0.17);
+    float3 d = float3(v.x, v.y - hor, 1.0);
+    // Valley floor: y = -0.35 + K * max(|x| - W, 0)^2. Flat middle first, else the walls (solved exactly).
+    const float K = 0.55, W = 0.9, EYE = 0.35;
+    float a = abs(d.x), t = -1.0;
+    if (d.y < 0.0 && a * (-EYE / d.y) <= W) t = -EYE / d.y;
+    else {
+      float A2 = K * a * a, B2 = -(2.0 * K * a * W + d.y), C2 = K * W * W - EYE;
+      float disc = B2 * B2 - 4.0 * A2 * C2;
+      if (A2 > 1e-5 && disc >= 0.0) {
+        float r1 = (-B2 - sqrt(disc)) / (2.0 * A2), r2 = (-B2 + sqrt(disc)) / (2.0 * A2);
+        if (r1 > 0.0 && a * r1 > W) t = r1; else if (r2 > 0.0 && a * r2 > W) t = r2;
+      }
+    }
+    float3 sky = 0.0;
+    // sky: deep gradient, stars, shooting star
+    sky += lerp(float3(0.35, 0.05, 0.35), float3(0.02, 0.0, 0.08), saturate((v.y - hor) * 2.5)) * 0.5;
+    float2 sc = floor(v * 260.0);
+    float tw = 0.5 + 0.5 * sin(Time * (1.0 + 3.0 * hash(sc + 2.0)) + hash(sc) * 40.0);
+    sky += float3(0.85, 0.85, 1.0) * step(0.9965, hash(sc)) * tw * saturate((v.y - hor) * 6.0);
+    float ss = floor(Time / 7.0), sph = frac(Time / 7.0);
+    float2 s0 = float2((hash(float2(ss, 1.0)) - 0.5) * aspect, 0.3 + 0.15 * hash(float2(ss, 2.0)));
+    float2 sdir = normalize(float2(hash(float2(ss, 3.0)) > 0.5 ? -1.0 : 1.0, -0.35));
+    float2 rel = v - (s0 + sdir * sph * 1.2);
+    float along2 = dot(rel, -sdir), across2 = dot(rel, float2(-sdir.y, sdir.x));
+    sky += float3(1.0, 0.9, 1.0) * exp(-across2 * across2 * 40000.0) * saturate(1.0 - along2 / 0.15) * step(0.0, along2) * step(sph, 0.25) * 2.0;
+    // sun with moving stripes, halo
+    float2 sp = v - float2(0.0, hor + 0.17);
+    float sunR = 0.19, sl = length(sp);
+    float stripes = step(0.0, sin((v.y + Time * 0.02) * 95.0) + (sp.y + 0.02) * 22.0);
+    float3 sunCol = lerp(float3(1.0, 0.15, 0.55), float3(1.0, 0.85, 0.3), saturate(sp.y / sunR * 0.5 + 0.5));
+    sky += sunCol * smoothstep(sunR, sunR - 0.004, sl) * stripes * 1.3;
+    sky += float3(1.0, 0.3, 0.6) * exp(-max(sl - sunR, 0.0) * 9.0) * 0.35;
+    // far mountain ridge in front of the sun: dark fill with a neon edge
+    float ridge = hor + 0.025 + 0.07 * fbm(float2(v.x * 2.2 + 3.0, 1.3)) * smoothstep(0.0, 0.6, abs(v.x) + 0.15);
+    if (v.y < ridge && v.y > hor - 0.002) sky = float3(0.03, 0.0, 0.06) + float3(0.9, 0.2, 1.0) * exp(-(ridge - v.y) * 220.0) * 0.8;
+    glow = sky;
+    if (t > 0.0) {
+      float3 P = d * t;
+      float wall = saturate((abs(P.x) - W) * 1.5);
+      float2 g = float2(P.x * 1.6, P.z * 1.6 + Time * 2.4);           // grid coordinates (rushing toward us)
+      if (wall > 0.0) g.x = lerp(g.x, (P.y + EYE) * 3.0 * sign(P.x) + P.x * 1.6, wall);   // lines climb the hills
+      float2 fw = max(fwidth(g), 1e-4);
+      float2 gd = abs(frac(g + 0.5) - 0.5);
+      float2 core = 1.0 - smoothstep(0.0, fw * 1.4, gd);
+      float2 halo = exp(-gd / (fw * 5.0 + 0.015)) * 0.35;
+      float ln = max(core.x, core.y) + max(halo.x, halo.y);
+      float fog = exp(-t * 0.075);
+      float3 lc = lerp(float3(1.0, 0.2, 0.8), float3(0.25, 0.85, 1.0), saturate(t * 0.05));
+      lc = lerp(lc, float3(0.7, 0.3, 1.0), wall * 0.6);
+      float3 ground = float3(0.06, 0.0, 0.1) * fog;                     // dark floor, not see-through
+      // the sun mirrored on the floor: a shimmering vertical streak
+      float refl = exp(-abs(v.x) * 22.0) * (0.6 + 0.4 * sin(t * 6.0 - Time * 3.0)) * (1.0 - wall) * exp(-t * 0.05);
+      glow = ground + lc * ln * fog * 1.3 + sunCol * refl * 0.45;
+      glow += float3(0.6, 0.1, 0.5) * exp(-abs(v.y - hor) * 30.0) * 0.25;   // horizon haze
     }
   } else if (preset == 12.0) {
     // torus: a glowing ring donut tumbling in space (raymarched; volumetric glow from how close each ray passes).
