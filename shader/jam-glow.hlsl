@@ -54,6 +54,9 @@ float fbm(float2 p) { return 0.55 * vnoise(p) + 0.3 * vnoise(p * 2.1 + 7.3) + 0.
 // jam's input band (solid dark grey): text effects never move it or pull it in
 #define BANDK (float3(36.0, 37.0, 42.0) / 255.0)
 float3 tsamp(float2 uv, float3 bgc) {
+  // exactly one pixel, never a blend: a blend of jam's blue marker cells with their neighbours no longer reads
+  // as a marker and leaked as blue ghost dots
+  uv = (floor(uv * Resolution) + 0.5) / Resolution;
   float3 s = shaderTexture.SampleLevel(samplerState, uv, 0).rgb;
   return (isAny(s) || distance(s, BANDK) < 0.03) ? bgc : s;
 }
