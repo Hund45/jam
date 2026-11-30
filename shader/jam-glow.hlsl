@@ -89,6 +89,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     if (isOff(s)) { rowY = y; kind = 3.0; break; }
   }
   if (kind == 0.0) return col;
+  rowY = (floor(rowY / px.y) + 0.5) * px.y;          // a pixel centre: on the edge, colours blend and checks miss
   if (isAny(col.rgb)) col.rgb = bgc;                 // jam's data and marker cells are never shown as such (the data row was visible)
   if (kind == 3.0) return col;
 
@@ -154,7 +155,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       if (y2 >= 1.0 || !isAny(shaderTexture.SampleLevel(samplerState, float2(0.5, y2), 0).rgb)) break;
       rBot = y2;
     }
-    float rowH = max(rBot - rTop + px.y, 8.0 * px.y);
+    float rowH = max(round((rBot - rTop) / px.y) + 1.0, 8.0) * px.y;   // whole pixels: any error adds up line by line
     float top = rTop - 0.5 * px.y;                                  // exact upper edge of the data row
     float fixN = 1.0;                                               // lines above the data row that stay still
     [loop] for (int nb = 0; nb < 8; nb++) {
