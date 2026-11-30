@@ -220,8 +220,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float2 pl = float2(q.x, q.y / squash);                     // back to the ring's flat circle
       float dist = length(pl), ang = atan2(pl.y, pl.x);
       float near = 0.5 + 0.5 * (dist > 1e-4 ? pl.y / dist : 0.0) * sin(tilt);
-      float corner = length(float2(0.5 * aspect, 0.5)) / squash;
-      float radius = 0.03 + 1.05 * corner * (1.0 - exp(-age * 1.8));
+      float corner = length(float2(0.5 * aspect, 0.5)) * (1.0 + 0.6 * (1.0 / squash - 1.0));   // steep tilts: a bit more reach, not 3x
+      float tt = saturate(age / 2.0), radius = 0.03 + 1.05 * corner * (1.0 - (1.0 - tt) * (1.0 - tt));   // gentle ease-out over the 2 s life
       float amp = exp(-age * 1.5) * (1.0 - exp(-age * 40.0));
       float w = (0.012 + 0.03 * age) * (0.7 + 0.6 * near);
       float x = (dist - radius) / w;                            // signed distance across the ring, in widths
