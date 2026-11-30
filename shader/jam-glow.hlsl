@@ -818,8 +818,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   if (preset == 21.0) {
     // eq: a classic LED spectrum meter. 32 bars of 16 square segments, green at the bottom through yellow to red at
     // the top; unlit segments stay faintly visible; the top lit segment of each bar burns a little brighter.
-    const float NB = 32.0, NS = 16.0;
-    float x0 = 0.13, x1 = 0.87, yb = 0.80, yt = 0.30;            // the panel, in screen fractions (y down)
+    const float NB = 32.0, NS = 24.0;
+    float x0 = 0.005, x1 = 0.995, yb = 0.995, yt = 0.005;        // the whole screen, subtle (y down)
     if (tex.x > x0 && tex.x < x1 && tex.y > yt && tex.y < yb) {
       float bx = (tex.x - x0) / (x1 - x0) * NB, sy = (yb - tex.y) / (yb - yt) * NS;
       float bj = floor(bx), sj = floor(sy), fbx = frac(bx), fsy = frac(sy);
@@ -837,7 +837,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float hg = sj / (NS - 1.0);
       float3 c = hg < 0.55 ? lerp(float3(0.10, 0.85, 0.12), float3(0.95, 0.80, 0.10), hg / 0.55)
                            : lerp(float3(0.95, 0.80, 0.10), float3(1.00, 0.15, 0.05), (hg - 0.55) / 0.45);
-      glow = c * inside * (lit * (1.0 + 0.5 * top + 0.4 * kick) + (1.0 - lit) * 0.07) * 1.6;
+      glow = c * inside * (lit * (1.0 + 0.5 * top + 0.3 * kick) + (1.0 - lit) * 0.05) * 0.7;
     }
   }
   if (preset >= 1.0) {
