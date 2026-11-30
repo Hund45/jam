@@ -61,8 +61,22 @@ Follow these steps exactly and report the output of the last one to the user.
    - For each ✗ line, show the fix it prints to the user.
    - **Logging in to an AI CLI is interactive.** The user must do it themselves in their own terminal (`claude`,
      `codex`). Never ask for or handle their credentials.
-5. Only if the user wants the visuals: run `jam --setup-glow`. It adds a "jam" profile to Windows Terminal's
-   `settings.json`; it doesn't change other profiles. Then tell the user to open a new tab with that profile.
+5. **Ask the user about the visuals. Always ask; don't decide for them.** Ask this once, word for word:
+   > "Do you want the audio-reactive visuals in Windows Terminal? **(a)** only in a dedicated jam tab
+   > (recommended), **(b)** in every tab (each new tab opens a moment slower), **(c)** no."
+
+   For (a) or (b), also ask which folder jam should start in: "The AIs get full access to that folder. Default is
+   `%USERPROFILE%\jam-projects`. Keep it?" Then run:
+
+   | Answer | Command |
+   |---|---|
+   | (a) | `jam --setup-glow` |
+   | (b) | `jam --setup-glow --all-tabs` |
+   | (c) | nothing |
+
+   Add `--start-dir "<folder>"` if they picked another folder. Setup adds a "jam" profile to Windows Terminal's
+   `settings.json` and doesn't change other profiles, except that (b) adds the shader to the defaults. Afterwards,
+   tell the user to open a new tab with the **jam** profile, play music and type `/vibe on`.
 6. Run the tests to confirm the checkout works: `node test/drums.test.cjs` should print `drums ok`.
 
 Don't edit the user's AI CLI configs, and don't push anything to GitHub on their behalf.
