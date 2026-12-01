@@ -6,7 +6,7 @@
   "bin": {
     "jam": "bin/jam.cjs"
   },
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {
     "test": "node --test \"test/*.test.cjs\""
   }
