@@ -24,6 +24,43 @@ const long = 'x'.repeat(300);
   { type: 'item.completed', item: { type: 'agent_message', text: 'final' } },
 ]));
 assert.deepStrictEqual(says(out), [long]);
+
+// gemini: agy streams pre-tool text via agent_response text_delta; flush on tool or newer step_index, last response is st.text
+let st;
+({ st, out } = run('gemini', [
+  { event: 'init', conversation_id: 'c1' },
+  { event: 'step_update', step_update: { step_index: 0, state: 'DONE', step_type: 'user_input' } },
+  { event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Checking pac' } },
+  { event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'kage version.' } },
+  { event: 'step_update', step_update: { step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: '\n' } },
+  { event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { parameters: { Path: require('path').join(process.cwd(), 'package.json') } } } },
+  { event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'read_file' } },
+  { event: 'step_update', step_update: { step_index: 4, state: 'ACTIVE', step_type: 'agent_response', text_delta: '`jam-local` ' } },
+  { event: 'step_update', step_update: { step_index: 4, state: 'ACTIVE', step_type: 'agent_response', text_delta: '`0.1.0`' } },
+  { event: 'step_update', step_update: { step_index: 4, state: 'DONE', step_type: 'agent_response', text_delta: '\n' } },
+  { event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: 'Checking package version.\n`jam-local` `0.1.0`\n', usage: { input_tokens: 19664, output_tokens: 379, thinking_tokens: 299, cache_read_tokens: 11085 } } },
+]));
+assert.deepStrictEqual(says(out), ['Checking package version.']);
+assert.strictEqual(st.text, '`jam-local` `0.1.0`');
+assert.strictEqual(st.sessionId, 'c1');
+assert.ok(out.includes('read_file  package.json'), 'tool activity still reported');
+
+// gemini: a newer agent_response step_index also flushes the earlier one without a tool in between
+({ st, out } = run('gemini', [
+  { event: 'step_update', step_update: { step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: 'First thought.' } },
+  { event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'agent_response', text_delta: 'Final answer.' } },
+  { event: 'result', result: { response: 'First thought.\nFinal answer.' } },
+]));
+assert.deepStrictEqual(says(out), ['First thought.']);
+assert.strictEqual(st.text, 'Final answer.');
+
+// gemini: fallback splits glued status lines from result.response when nothing streamed
+({ st, out } = run('gemini', [
+  { event: 'init', conversation_id: 'c2' },
+  { event: 'result', result: { conversation_id: 'c2', response: 'Checking logs.\nAll clear.' } },
+]));
+assert.deepStrictEqual(says(out), ['Checking logs.']);
+assert.strictEqual(st.text, 'All clear.');
 // commands inside one shell call: Codex packs several into one line
 assert.strictEqual(count('node --version; git --version; echo hi'), 3);
 assert.strictEqual(count('cd x && git status | head -1'), 2, 'a pipe is one command');

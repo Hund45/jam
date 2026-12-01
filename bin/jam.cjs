@@ -7,6 +7,8 @@ const { grabClipboardImages } = require('../lib/clipimg.cjs');
 const { glowActive } = require('../lib/glow.cjs');
 const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin } = require('../lib/adapters.cjs');
 const { Session, prefs } = require('../lib/store.cjs');
+const live = require('../lib/live.cjs');
+const { freshReason, agreedPrompt, parseAgreed, addAgreed } = live;
 const ui = require('../lib/ui.cjs');
 const { rgb, dim, bold, md, Status } = ui;
 const { startAudio, DEFAULT_DEVICE } = require('../lib/audio.cjs');
@@ -72,6 +74,7 @@ function addTokens(ai, u) {
   if (!u) return;
   const t = ((S.meta.tokens ||= {})[ai] ||= { in: 0, cached: 0, out: 0, turns: 0 });
   t.in += u.in; t.cached += u.cached; t.out += u.out; t.turns += 1;
+  t.recent = [...(t.recent || []), { in: u.in, cached: u.cached }].slice(-8);   // per turn, for the reset threshold
   lastUsage[ai] = u;
   S.saveMeta();
 }
@@ -80,11 +83,37 @@ function addTokens(ai, u) {
 // next turn starts a fresh session; packetFor() then sends the brief + the recent conversation instead.
 // codex: 60k fired almost every turn (tool calls re-read context) -> no cache at all. gemini (agy): a resumed
 // conversation averaged ~2M input tokens per turn in a long jam (161k of them uncached), so it resets much sooner.
-const FRESH_AFTER = { codex: 200000, gemini: 150000 };
+// 2026-12-01: total input counts cached re-reads too (codex: 181k total but 25k uncached in one turn), so the old
+// 200k/150k totals reset almost every turn. Now: uncached input per turn, with a total cap (lib/live.cjs).
+// A reset first records what the jam agreed onto the board (one AI call), so the fresh session keeps it.
 function maybeFresh(ai, u) {
-  if (!u || !FRESH_AFTER[ai] || u.in < FRESH_AFTER[ai]) return;
+  const f = freshReason(ai, u);
+  if (!f) return;
   S.provider(ai).sessionId = null;
-  status.log(dim(`    ${ai} read ${fmtK(u.in)} tokens of context that turn; its next turn starts a fresh session with the brief + recent messages`));
+  status.log(dim(`    ${ai} read ${fmtK(f.fresh)} new (${fmtK(f.total)} total) tokens that turn; its next turn starts a fresh session with the brief, board + recent messages`));
+  recordAgreed(ai);
+}
+// One extraction call at a time; it covers every event since the last one, so resets that pile up share a call.
+let agreeing = null;
+function recordAgreed(resetAi) {
+  if (agreeing) return agreeing;
+  const from = S.meta.agreedSeq || 0, upTo = S.seq;
+  const evs = S.events.filter(e => e.seq > from && fmt(e)).slice(-60);
+  if (evs.length < 3) return null;
+  agreeing = (async () => {
+    const [who] = await usable([...new Set([S.meta.lead, resetAi, ...S.meta.members])].filter(a => S.meta.members.includes(a)));
+    if (!who) return;
+    const prompt = agreedPrompt({ brief: S.brief(), board: readBoard(), convo: convo(evs) });
+    const h = runTurn(who, prompt, { sessionId: null, cwd: S.meta.cwd, effort: LOW_EFFORT[who], onEvent: () => {} });
+    const r = await Promise.race([h.promise, new Promise(res => setTimeout(() => { h.cancel(); res({ ok: false, error: 'timed out' }); }, 120000))]);
+    addTokens(who, r.usage);
+    if (!r.ok) { status.log(dim(`    could not record agreed points (${who}: ${r.error || 'no answer'})`)); return; }
+    const added = addAgreed(boardFile(), parseAgreed(r.text));
+    S.meta.agreedSeq = upTo; S.saveMeta();
+    if (added.length) S.add({ kind: 'agreed', ai: who, items: added });
+    status.log(dim(`    ${who} put ${added.length ? `${added.length} agreed point${added.length > 1 ? 's' : ''}` : 'nothing new'} on the board before ${resetAi}'s reset`));
+  })().catch(e => status.log(dim(`    recording agreed points failed: ${e.message}`))).finally(() => { agreeing = null; });
+  return agreeing;
 }
 // Pasted images (Alt+V / empty paste in the editor): saved into the session folder, shown as [image N] chips; the
 // message that still contains a chip carries the file (Codex: --image, everyone: path in the transcript).
@@ -157,9 +186,9 @@ const GO = /^((ok(ay)?|alright|yes|yep|nice|good|cool|great)[\s,!.]*)*(let'?s\s+
 const isGo = text => text.length < 160 && GO.test(text.trim());
 
 const GO_LINES = {
-  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | doing". Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished.',
-  'go-follow': '\nThe user said go. The lead has written the split onto the jam board (below). Do only the tasks the board gives you, and do not edit files the board gives to another AI. If the board gives you nothing, say so in one line and stop. End your line with "| done" when finished.',
-  go: '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Keep the jam board (below) current and stay in the files it gives you.',
+  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | doing". A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | doing"); jam starts that AI again once they are done. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
+  'go-follow': '\nThe user said go. The lead has written the split onto the jam board (below). Do only the tasks the board gives you, and do not edit files the board gives to another AI. If the board gives you nothing, say so in one line and stop. If your task waits on another AI ("AFTER ...") that has not written its done line in the live notes yet, do not poll, sleep or wait: say in one line what you wait for and end your turn; jam starts you again when it is done. End your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
+  go: '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Keep the jam board (below) current and stay in the files it gives you. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
 };
 
 function framing(ai, mode) {
@@ -169,7 +198,8 @@ You have your full normal tools, MCP servers and instructions, exactly as in you
 Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conversation routine quick and silent: the user wants a fast, fluid conversation.
 Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.
 If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.
-While you work with tools, keep the user posted like in your own CLI: before each step write one short plain line of text, e.g. "Checking whether the repo is in sync." or "Found it: the label ignores members; fixing that next." The user sees these live; the final reply still sums it up.${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+While you work with tools, keep the user posted like in your own CLI: before each step write one short plain line of text, e.g. "Checking whether the repo is in sync." or "Found it: the label ignores members; fixing that next." The user sees these live; the final reply still sums it up.
+Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
@@ -178,6 +208,7 @@ function fmt(e) {
   if (e.kind === 'debate') return `[jam] debate ${e.action === 'start' ? (e.speakers ? `started between ${e.speakers.join(' and ')}: "${e.topic}"` : `started: "${e.topic}" - ${e.for} argues FOR, ${e.against} argues AGAINST`) : e.action === 'moderator' ? `- the user stepped in: ${e.text}` : 'paused'}`;
   if (e.kind === 'member') return `[jam] ${e.ai} ${e.action === 'in' ? 'joined' : 'left'} the jam`;
   if (e.kind === 'decision') return `[jam] decision accepted by the user: ${e.text}`;
+  if (e.kind === 'resume') return `[jam] ${e.deps.join(' and ')} finished (see the live notes and the board). ${e.ai}: your task waited on that; do it now.`;
   if (e.kind === 'conflict') return `[jam] warning: ${e.ai} edited ${e.file}, which the board gives to ${e.owner}. Check that both changes survived.`;
   return null;
 }
@@ -240,6 +271,10 @@ async function runJob(j, { hold = false, handles }) {
   let lastAt = Date.now(), lastLine = 'started';
   const says = turnSays[j.ai] = [];
   turnCalls[j.ai] = 0; turnCmds[j.ai] = 0;
+  // live.md: start, each status line, each file the AI starts writing, and the end (blind rounds stay private)
+  const logLive = j.live !== false && S.meta.members.length > 1, written = new Set();
+  const note = (state, summary, files) => { if (logLive) live.append(S.dir, { ai: j.ai, state, summary, files }); };
+  note('working', j.task ? `started on: ${j.task}` : 'started a turn');
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
@@ -247,6 +282,7 @@ async function runJob(j, { hold = false, handles }) {
       lastLine = t.split('\n')[0];
       if (!t.includes('\n') && t.length <= 160) {                  // a status line: live in the footer, kept for the answer
         says.push(t);
+        note('working', t);
         status.counts(j.ai, tally(j.ai));
         status.activity(j.ai, '');                                   // a new status line: the old step is over
         if (!status.say(j.ai, t)) status.log(`  ${bar} ${rgb(meta(j.ai).color, j.ai.padEnd(7) + '▸')} ${t}`);   // no footer: inline
@@ -260,7 +296,8 @@ async function runJob(j, { hold = false, handles }) {
     lastLine = ev.text;
     turnCalls[j.ai]++; turnCmds[j.ai] += ev.cmds || 1;
     status.counts(j.ai, tally(j.ai));                               // live counter next to the AI's name
-    watchWrite(j.ai, ev.text);
+    const wrote = watchWrite(j.ai, ev.text);
+    if (wrote && !written.has(wrote)) { written.add(wrote); note('working', 'editing', [wrote]); }
     if (!status.activity(j.ai, ev.text)) status.log(`  ${bar} ${dim(j.ai.padEnd(7) + ev.text)}`);   // tool steps: footer only
   } });
   // Quiet for a minute: say so, so a turn that waits on something (or hangs) never looks like nothing is happening.
@@ -274,6 +311,9 @@ async function runJob(j, { hold = false, handles }) {
   if (handles.delete) handles.delete(h);
   noteModel(j.ai, r);
   addTokens(j.ai, r.usage);
+  const lines = String(r.text || '').split('\n').map(l => l.replace(/^[#>*\s-]+/, '').replace(/\*\*/g, '').trim());
+  const gist = (lines.map(l => /^done:\s*(.+)$/i.exec(l)).filter(Boolean).pop() || [])[1] || lines.find(Boolean);   // its own "done:" line, else the first line
+  note(r.ok ? 'done' : r.cancelled ? 'stopped' : 'failed', r.ok ? gist || 'answered' : r.error || '', [...written]);
   status.set(j.ai, r.ok ? (hold ? 'held' : 'done') : r.cancelled ? 'stopped' : 'failed');
   if (!r.ok && turnSays[j.ai]?.length) { status.log(dim(`  ${j.ai} got this far:`) + '\n' + sayBlock(j.ai, turnSays[j.ai])); delete turnSays[j.ai]; }   // no answer: still show its steps
   if (!hold && r.ok && j.onDone) j.onDone(r);
@@ -349,7 +389,7 @@ function workEnd() {
 const boardFile = () => path.join(S.dir, 'board.md');
 const readBoard = () => { try { return fs.readFileSync(boardFile(), 'utf8').trim(); } catch { return ''; } };
 const boardMtime = () => { try { return fs.statSync(boardFile()).mtimeMs; } catch { return 0; } };
-const boardBlock = () => { const b = readBoard(); return `--- board (${boardFile()}) ---\n${b ? b.split('\n').slice(-40).join('\n') : '(empty)'}\n`; };
+const boardBlock = () => { const b = live.boardForPrompt(readBoard()); return `--- board (${boardFile()}) ---\n${b || '(empty)'}\n`; };
 function boardOwners() {                                           // file name -> owner
   const m = new Map();
   for (const line of readBoard().split('\n')) {
@@ -361,15 +401,16 @@ function boardOwners() {                                           // file name 
   return m;
 }
 const warned = new Set();
-function watchWrite(ai, text) {
-  const w = /^(write|edit|multiedit)\s+(.+)$/i.exec(String(text).trim());
-  if (!w) return;
-  const file = path.basename(w[2].replace(/…$/, '').trim()).toLowerCase();
+function watchWrite(ai, text) {                                    // returns the written file (for live.md), or null
+  const w = live.writtenFile(text);                                 // also agy's write_file / replace_file_content
+  if (!w) return null;
+  const file = path.basename(w).toLowerCase();
   const owner = boardOwners().get(file);
-  if (!owner || owner === ai || warned.has(ai + '|' + file)) return;
+  if (!owner || owner === ai || warned.has(ai + '|' + file)) return w;
   warned.add(ai + '|' + file);
   status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${ai} is editing ${file}, which the board gives to ${owner}`)}`);
   S.add({ kind: 'conflict', ai, file, owner });
+  return w;
 }
 function waitBoard(since, ms) {                                    // resolves when the board changes, or after ms
   return new Promise(resolve => {
@@ -396,6 +437,7 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
     else runLane(ai);
   };
   if (mode === 'go') {
+    goRound = { ends: {} };
     // Staggered go: the lead writes the split onto the board first; the others start once it is there (max 90 s),
     // so two AIs never both grab the same task again.
     const lead = targets.includes(S.meta.lead) ? S.meta.lead : targets[0];
@@ -413,6 +455,21 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
   for (const ai of targets) enqueue(ai, mode);
 }
 
+// Chains: an AI whose board line says "AFTER x and y" ended its turn waiting; once x and y have finished (later than
+// it), it gets one more go turn. One go round at a time; a new go starts a new round.
+let goRound = null;
+function resumeWaiting() {
+  if (!goRound || work?.stopped) return;
+  const ready = live.readyToResume(live.waits(readBoard(), S.meta.members), goRound.ends, a => lane(a).busy || lane(a).pending.length > 0);
+  for (const { ai, deps } of ready) {
+    goRound.ends[ai] = Date.now();                                  // one start per finish, even if this turn fails
+    const ev = S.add({ kind: 'resume', ai, deps });
+    status.log(dim(`    ${deps.join(' and ')} finished; ${ai} picks up its task now`));
+    lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
+    runLane(ai);
+  }
+}
+
 async function runLane(ai) {
   const l = lane(ai);
   if (l.busy || !l.pending.length) return;
@@ -423,8 +480,12 @@ async function runLane(ai) {
     while (l.pending.length && !w.stopped) {
       const batch = l.pending.splice(0), last = batch[batch.length - 1];
       const mode = (batch.find(b => b.mode.startsWith('go')) || last).mode;
+      if (!S.provider(ai).sessionId && agreeing) {                   // fresh session: let the agreed points land first
+        status.log(dim(`    ${ai} waits for the agreed points to reach the board`));
+        await agreeing;
+      }
       await runJob({
-        ai, prompt: packetFor(ai, mode), sessionId: S.provider(ai).sessionId,
+        ai, prompt: packetFor(ai, mode), task: last.text, sessionId: S.provider(ai).sessionId,
         effort: batch.every(b => effortFor(ai, b.text, b.think)) ? effortFor(ai, last.text, last.think) : undefined,
         images: batch.flatMap(b => b.images.map(p => p.file)),
         onDone: r => {
@@ -433,6 +494,7 @@ async function runLane(ai) {
           S.saveMeta();
           S.add({ kind: 'reply', ai, text: r.text, mode: 'quick', replyTo: last.ev.seq });
           printAnswer(ai, r.text);
+          if (goRound && mode.startsWith('go')) { goRound.ends[ai] = Date.now(); setImmediate(resumeWaiting); }
         },
       }, { handles: w.handles });
     }
@@ -453,7 +515,7 @@ async function deep(text) {
   fs.mkdirSync(path.join(S.dir, 'packets'), { recursive: true });
   fs.writeFileSync(path.join(S.dir, 'packets', packetId + '.md'), shared);
   console.log(dim(`  blind round · same frozen packet ${packetId} for ${members.join(', ')} · answers stay hidden until everyone is done`));
-  const blind = await runMany(members.map(ai => ({ ai, prompt: framing(ai, 'blind') + '\n' + shared, sessionId: null })), { hold: true });
+  const blind = await runMany(members.map(ai => ({ ai, prompt: framing(ai, 'blind') + '\n' + shared, sessionId: null, live: false })), { hold: true });
   const ok = blind.filter(b => b.r.ok);
   if (!ok.length) return;
   console.log('\n' + dim('  ── reveal ──'));
@@ -702,7 +764,8 @@ async function handle(line) {
         const ts = S.meta.tokens || {};
         if (!Object.keys(ts).length) { console.log(dim('  no tokens used yet in this jam.')); return true; }
         for (const [ai, t] of Object.entries(ts)) if (AIS[ai])
-          console.log(`  ${tag(ai).padEnd(8)} ${bold(fmtK(real(t)))} ${dim(`· ${fmtK(Math.max(0, t.in - t.cached))} new in · ${fmtK(t.out)} out · ${t.turns} turns · plus ${fmtK(t.cached)} cached re-reads (cheap)`)}`);
+          console.log(`  ${tag(ai).padEnd(8)} ${bold(fmtK(real(t)))} ${dim(`· ${fmtK(Math.max(0, t.in - t.cached))} new in · ${fmtK(t.out)} out · ${t.turns} turns · plus ${fmtK(t.cached)} cached re-reads (cheap)`)}`
+            + (t.recent?.length ? dim(`\n           last turns, new/total in: ${t.recent.map(x => `${fmtK(Math.max(0, x.in - x.cached))}/${fmtK(x.in)}`).join('  ')}`) : ''));
         console.log(dim('  counted: new input + output. Cached = the same context re-read on every tool call.'));
         return true;
       }
