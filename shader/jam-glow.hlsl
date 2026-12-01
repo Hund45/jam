@@ -142,10 +142,10 @@ float akFbm(float2 p, int mx) {
   [loop] for (int i = 0; i < mx; i++) { h += a * akOnoise(p); d += a; a *= 0.45; p = akRot((p - float2(1.23, 1.5)) * 2.03, 1.2); }
   return lerp(h / d, -0.5 * h / d, pow(saturate(akVnoise(0.9 * op)), 0.25));
 }
-float akHeight(float2 p, float t, float wob) {
+float akHeight(float2 p, float t, float wob, int oct) {
   float a = 0.005 * t;
   p += 5.0 * float2(cos(a), sin(sqrt(0.5) * a)); p = p * 2.0 + 13.0;
-  float2 v = akRot(float2(akFbm(p, 6), akFbm(p + 0.7, 6)), 1.0 + t * 0.1 + wob);
+  float2 v = akRot(float2(akFbm(p, oct), akFbm(p + 0.7, oct)), 1.0 + t * 0.1 + wob);
   float2 vv = akRot(float2(akFbm(p + 3.7 * v, 3), akFbm(p - 2.7 * v.yx + 0.7, 3)), -1.0 + t * 0.2315 - 0.6 * wob);
   return 0.4 * tanh(3.0 * akFbm(p + 1.4 * vv, 3)) / 3.0;
 }
@@ -154,7 +154,7 @@ float akHeight(float2 p, float t, float wob) {
 float akHeightLo(float2 p, float t) {
   float a = 0.005 * t;
   p += 5.0 * float2(cos(a), sin(sqrt(0.5) * a)); p = p * 2.0 + 13.0;
-  float2 v = akRot(float2(akFbm(p, 3), akFbm(p + 0.7, 3)), 1.0 + t * 0.1);
+  float2 v = akRot(float2(akFbm(p, 2), akFbm(p + 0.7, 2)), 1.0 + t * 0.1);
   float2 vv = akRot(float2(akFbm(p + 3.7 * v, 2), akFbm(p - 2.7 * v.yx + 0.7, 2)), -1.0 + t * 0.2315);
   return 0.4 * tanh(3.0 * akFbm(p + 1.4 * vv, 2)) / 3.0;
 }
@@ -783,7 +783,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     // alienlab (27): the same skin and lights with a better material (below); alien (24) stays the reference.
     float2 aq = float2(tex.x, 1.0 - tex.y), ap = (2.0 * aq - 1.0) * float2(aspect, 1.0);
     float wob = 0.0, e = 2.0 / Resolution.y;
-    float hh = akHeight(ap, Time, wob), hx = akHeight(ap + float2(e, 0.0), Time, wob), hz = akHeight(ap + float2(0.0, e), Time, wob);
+    int oct = preset == 27.0 ? 5 : 6;                                           // alienlab: one octave less (it pays for the material)
+    float hh = akHeight(ap, Time, wob, oct), hx = akHeight(ap + float2(e, 0.0), Time, wob, oct), hz = akHeight(ap + float2(0.0, e), Time, wob, oct);
     float3 n = normalize(float3(hh - hx, -e, hh - hz)), sp = float3(ap.x, hh, ap.y);
     float d1 = max(dot(normalize(float3(0.8, -0.75, 0.8) - sp), n), 0.0), d2 = max(dot(normalize(float3(0.0, -1.5, -1.0) - sp), n), 0.0);
     float3 c1 = float3(0.6, 0.8, 1.0), c2 = sqrt(float3(1.0, 0.8, 0.6));
@@ -799,16 +800,16 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float3 V = normalize(float3(0.0, -2.5, 0.0) - sp);
       float nv = saturate(dot(n, V)), F = 0.04 + 0.96 * pow(1.0 - nv, 5.0);    // Schlick: wetter at grazing angles
       float cav = lerp(0.55, 1.0, smoothstep(-0.11, 0.06, hh));                  // the creases sit in shadow
-      float sh = 1.0, h0 = hh;
-      if (lv >= 2) h0 = akHeightLo(ap, Time);                                    // the large shapes, for the samples below
+      // Budget (288 fps at 1440p): the skin's 3 height taps already cost about all of it, so the material reuses
+      // them - the slope (from the normal taps) stands in for "how much skin rises toward the light" - and only the
+      // shadow takes one extra, cheap low-octave sample.
+      float2 gr = float2(hx - hh, hz - hh) / e;                                  // height change per unit, along x / y
+      float sh = 1.0;
       if (lv >= 4) {
-        // Soft self-shadows: walk from the point toward the key light over the large shapes; a ridge that rises above
-        // the light ray darkens it, softly by how far (a low, grazing light so the folds throw real shadows).
-        float2 dl = normalize(L1.xz);
-        [unroll] for (int k = 1; k <= 2; k++) {                                  // 2 samples: 3 cost 144 fps in 5
-          float t = 0.055 * k, hq = akHeightLo(ap + dl * t, Time);
-          sh = min(sh, saturate(0.5 + 9.0 * (h0 + t * 0.45 - hq)));
-        }
+        // Soft self-shadow: one look toward the key light over the large shapes; a ridge there that rises above the
+        // (low, grazing) light ray darkens this point, softly by how far.
+        float hq = akHeightLo(ap + normalize(L1.xz) * 0.07, Time);
+        sh = saturate(0.5 + 6.0 * (hh + 0.07 * 0.45 - hq));
         sh = sh * sh * (3.0 - 2.0 * sh);
       }
       sk *= cav * lerp(0.35, 1.0, sh);
@@ -820,12 +821,11 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         // Light through the skin (subsurface): how much skin lies between this point and the warm light (does the
         // surface rise toward it?) sets the thickness; Beer-Lambert absorption turns thick flesh deep red and thin
         // flesh bright orange. It shows most on the side turned away from the light and on the ridge tops.
-        float2 d2 = normalize(L2.xz);
-        float hl = akHeightLo(ap + d2 * 0.05, Time);
-        float tk = saturate(0.45 + (hl - h0) * 7.0 - smoothstep(0.0, 0.12, h0) * 0.35);   // ridges are thin
+        float rise = clamp(dot(gr, normalize(L2.xz)) * 0.05, -0.08, 0.08);       // skin rising toward the light = thicker
+        float tk = saturate(0.45 + rise * 7.0 - smoothstep(0.0, 0.12, hh) * 0.35);   // ridges are thin
         float3 tr = exp(-tk * float3(1.6, 3.8, 5.5));                            // red passes, blue is absorbed
         float away = saturate(0.6 - 0.5 * dot(n, L2));                           // the far side of the fold
-        float ridge = smoothstep(-0.04, 0.1, h0);
+        float ridge = smoothstep(-0.04, 0.1, hh);
         sk += c2 * tr * (0.35 * away + 0.25 * ridge) * (1.0 - 0.4 * nv) * 0.9;
       }
       if (lv >= 5) {
@@ -833,7 +833,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         // place, a warm strip at the rim light's), sharp where the coat faces them, scaled by the fresnel term.
         float3 R = reflect(-V, n);
         float b1 = smoothstep(0.86, 0.96, dot(R, L1)), b2 = smoothstep(0.93, 0.985, dot(R, L2));
-        sk += (c1 * b1 * sh + c2 * 0.6 * b2) * (0.15 + 0.85 * F) * 0.8;
+        sk += (c1 * b1 * sh + c2 * 0.6 * b2) * (0.15 + 0.85 * F) * 0.4;   // half of round 2's: it was a bit much
       }
     }
     sk = pow(saturate(sk), 0.75); sk = sk * 0.6 + 0.4 * sk * sk * (3.0 - 2.0 * sk);

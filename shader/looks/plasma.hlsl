@@ -7,7 +7,8 @@
 //  - ported from GLSL to HLSL;
 //  - the iChannel0 noise texture is replaced by procedural value noise (same role, different pattern);
 //  - no mouse input; pixels whose view ray misses the globe skip the lightning (same image, much less work);
-//  - 11 instead of 13 lightning arcs, to stay above 144 fps at 2560x1440 on an RTX 2070 SUPER;
+//  - 11 instead of 13 lightning arcs, to stay above 144 fps at 2560x1440 on an RTX 2070 SUPER (plasmalab: 8 arcs
+//    and 28 instead of 35 march steps, trying for 288 fps);
 //  - colours: the original palette, hue-rotated as a whole so it cycles slowly around the colour wheel;
 //  - plasmalab variants (jam's colour experiments): 1 gas colours, 2 per-tentacle tint, 3 heat;
 //  - returns the colour instead of writing fragColor (jam adds it behind the terminal text).
@@ -88,9 +89,9 @@ float2 pgMap(float3 p, float i, float time) {
   p *= ins * outs;
   return float2(pgSegm(p, 0.0, en) - 0.011, ins * outs);
 }
-float pgMarch(float3 ro, float3 rd, float startf, float maxd, float j, float time) {
+float pgMarch(float3 ro, float3 rd, float startf, float maxd, float j, float time, int iters) {
   float h = 0.5, d = startf;
-  [loop] for (int i = 0; i < PG_MAX_ITER; i++) {
+  [loop] for (int i = 0; i < iters; i++) {
     if (abs(h) < 0.001 || d > maxd) break;
     d += h * 1.2;
     h = pgMap(ro + rd * d, j, time).x;
@@ -119,7 +120,8 @@ float2 pgSphere(float3 ro, float3 rd, float rad) {
 }
 
 // tex: 0..1 screen position (y down), aspect: width / height, t: seconds. Returns the globe's light (0 = none).
-float3 plasmaGlobeV(float2 tex, float aspect, float t, int variant) {
+// rays / iters: how many lightning arcs and march steps (the reference: 11 and 35; plasmalab: 8 and 28 for 288 fps).
+float3 plasmaGlobeQ(float2 tex, float aspect, float t, int variant, float rays, int iters) {
   float time = t * 1.1;
   float2 p = float2(tex.x - 0.5, 0.5 - tex.y); p.x *= aspect;
   float3 ro = float3(0.0, 0.0, 5.0), rd = normalize(float3(p * 0.7, -1.5));
@@ -129,12 +131,12 @@ float3 plasmaGlobeV(float2 tex, float aspect, float t, int variant) {
   // The arcs live inside the unit globe and every ray's rotation is about its centre: a view ray that misses a
   // slightly larger sphere cannot see any of them, so it skips the 13 marches (most of a wide terminal).
   if (pgSphere(bro, brd, 1.08).x > 0.0) {
-    [loop] for (float j = 1.0; j < PG_NUM_RAYS + 1.0; j++) {
+    [loop] for (float j = 1.0; j < rays + 1.0; j++) {
       float a = (time * 0.1 + ((j + 1.0) * 5.1)) * j * 0.25;
       ro = bro; rd = brd;
       ro.xy = pgRot(ro.xy, a); rd.xy = pgRot(rd.xy, a);
       ro.xz = pgRot(ro.xz, a); rd.xz = pgRot(rd.xz, a);
-      float rz = pgMarch(ro, rd, 2.5, PG_FAR, j, time);
+      float rz = pgMarch(ro, rd, 2.5, PG_FAR, j, time, iters);
       if (rz >= PG_FAR) continue;
       col = max(col, pgVmarch(ro + rz * rd, rd, j, bro, time, variant));
     }
@@ -154,4 +156,5 @@ float3 plasmaGlobeV(float2 tex, float aspect, float t, int variant) {
   if (variant != 0) return col * 1.3;
   return max(pgHueRot(col * 1.3, time * 0.025 * 6.2831853), 0.0);
 }
-float3 plasmaGlobe(float2 tex, float aspect, float t) { return plasmaGlobeV(tex, aspect, t, 0); }
+float3 plasmaGlobeV(float2 tex, float aspect, float t, int variant) { return plasmaGlobeQ(tex, aspect, t, variant, 8.0, 28); }   // plasmalab
+float3 plasmaGlobe(float2 tex, float aspect, float t) { return plasmaGlobeQ(tex, aspect, t, 0, PG_NUM_RAYS, PG_MAX_ITER); }

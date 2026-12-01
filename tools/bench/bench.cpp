@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
   const char* names[] = { "calm","aurora","bloom","ripple","crt","matrix","tunnel","plasma","warp","fractal","shrooms","grid","dmt","acid","cubes","ayahuasca","wave","bounce","jelly","mescaline","glitch","eq","neon","ring","alien","plasma","plasmalab","alienlab" };
   int ids[] = { 0, 2, 3, 5, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27 };
   wchar_t wpath[1024]; mbstowcs(wpath, path, 1024);
-  printf("%dx%d, %d frames per look; target 144 fps = 6.94 ms\n", W, H, N);
+  printf("%dx%d, %d frames per look; target 288 fps = 3.47 ms (floor 144 fps = 6.94 ms)\n", W, H, N);
   for (int id : ids) {
     char num[8]; sprintf(num, "%d", id);
     D3D_SHADER_MACRO defs[] = { { "FIXED_PRESET", num }, { nullptr, nullptr } };
@@ -66,7 +66,7 @@ int main(int argc, char** argv) {
     while (ctx->GetData(q0, &t0, sizeof t0, 0) != S_OK) {}
     while (ctx->GetData(q1, &t1, sizeof t1, 0) != S_OK) {}
     double ms = (t1 - t0) * 1000.0 / dj.Frequency / N;
-    printf("%-10s %6.2f ms  %6.0f fps  %s\n", names[id], ms, 1000.0 / ms, ms <= 6.94 ? "ok" : ms <= 8.5 ? "close" : "TOO SLOW");
+    printf("%-10s %6.2f ms  %6.0f fps  %s\n", names[id], ms, 1000.0 / ms, ms <= 3.47 ? "ok" : ms <= 6.94 ? "under 288" : "TOO SLOW");
     ps->Release(); psb->Release();
   }
   return 0;
