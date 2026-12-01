@@ -125,7 +125,8 @@ float3 cellBg(float2 uv, float top, float rowH, float cwT, float2 px, float3 bgc
 #define BASE float3(12.0 / 255.0, 12.0 / 255.0, 12.0 / 255.0)   // Campbell #0C0C0C
 
 // ---- alien (preset 24): "Alien skin" by mrange (Shadertoy wtBcRW, CC0 / public domain), a warped-FBM height field
-// lit by two lights (https://iquilezles.org/articles/warp). Ported with 6 instead of 8 base octaves and a 3-tap normal.
+// lit by two lights (https://iquilezles.org/articles/warp). Ported with 5 instead of 8 base octaves (finer ones are
+// sub-pixel and only sparkle), a 3-tap normal and highlights that soften where the surface changes faster than a pixel.
 float2 akRot(float2 p, float a) { float c = cos(a), s = sin(a); return float2(c * p.x + s * p.y, -s * p.x + c * p.y); }
 float akHash(float2 co) { return frac(sin(dot(co, float2(12.9898, 58.233))) * 13758.5453); }
 float akOnoise(float2 x) { x *= 0.5; float a = sin(x.x), b = sin(x.y); return lerp(a, b, 0.5 + 0.5 * sin(6.2831853 * tanh(a * b + a + b))); }
@@ -142,7 +143,7 @@ float akFbm(float2 p, int mx) {
 float akHeight(float2 p, float t, float wob) {
   float a = 0.005 * t;
   p += 5.0 * float2(cos(a), sin(sqrt(0.5) * a)); p = p * 2.0 + 13.0;
-  float2 v = akRot(float2(akFbm(p, 6), akFbm(p + 0.7, 6)), 1.0 + t * 0.1 + wob);
+  float2 v = akRot(float2(akFbm(p, 5), akFbm(p + 0.7, 5)), 1.0 + t * 0.1 + wob);
   float2 vv = akRot(float2(akFbm(p + 3.7 * v, 3), akFbm(p - 2.7 * v.yx + 0.7, 3)), -1.0 + t * 0.2315 - 0.6 * wob);
   return 0.4 * tanh(3.0 * akFbm(p + 1.4 * vv, 3)) / 3.0;
 }
@@ -771,9 +772,12 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float hh = akHeight(ap, Time, wob), hx = akHeight(ap + float2(e, 0.0), Time, wob), hz = akHeight(ap + float2(0.0, e), Time, wob);
     float3 n = normalize(float3(hh - hx, -e, hh - hz)), sp = float3(ap.x, hh, ap.y);
     float d1 = max(dot(normalize(float3(0.8, -0.75, 0.8) - sp), n), 0.0), d2 = max(dot(normalize(float3(0.0, -1.5, -1.0) - sp), n), 0.0);
+    // Anti-aliasing: where the normal turns a lot from one pixel to the next, sharp highlights would flicker pixel by
+    // pixel (and the sheen would turn into colour noise), so the highlights widen and the sheen calms down there.
+    float nv = saturate(length(fwidth(n)) * 5.0), k1 = lerp(16.0, 4.0, nv), k2 = lerp(8.0, 3.0, nv);
     float3 c1 = float3(0.6, 0.8, 1.0), c2 = sqrt(float3(1.0, 0.8, 0.6));
-    float3 sk = c1 * pow(d1, 16.0) + 0.1 * c1 * pow(d1, 4.0) + 0.15 * c2 * pow(d2, 8.0) + 0.015 * c2 * pow(d2, 2.0);
-    float fres = pow(saturate(1.0 - abs(n.y)), 1.5);                              // 0 on flat skin, 1 on steep folds
+    float3 sk = c1 * pow(d1, k1) * lerp(1.0, 0.5, nv) + 0.1 * c1 * pow(d1, 4.0) + 0.15 * c2 * pow(d2, k2) + 0.015 * c2 * pow(d2, 2.0);
+    float fres = pow(saturate(1.0 - abs(n.y)), 1.5) * (1.0 - 0.7 * nv);                              // 0 on flat skin, 1 on steep folds
     float3 irid = hue(hh * 5.0 + fres * 1.3 + Time * 0.025);
     sk *= lerp(1.0, 1.7 * irid, 0.75);                                            // the highlights shimmer in rainbow colours
     sk += irid * fres * 0.18 * (0.4 + 0.6 * d1);                                   // a thin-film rim along the folds
