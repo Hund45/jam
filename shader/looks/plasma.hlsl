@@ -8,7 +8,7 @@
 //  - the iChannel0 noise texture is replaced by procedural value noise (same role, different pattern);
 //  - no mouse input; pixels whose view ray misses the globe skip the lightning (same image, much less work);
 //  - 11 instead of 13 lightning arcs, to stay above 144 fps at 2560x1440 on an RTX 2070 SUPER;
-//  - colours: every arc has its own hue and all hues (arcs and glass tints) drift slowly around the colour wheel;
+//  - colours: arcs and glass share one hue at a time, which cycles slowly around the colour wheel;
 //  - returns the colour instead of writing fragColor (jam adds it behind the terminal text).
 // jam joins this file in front of jam-glow.hlsl when /vibe loads the shader (lib/glow.cjs), so the two keep their
 // own licenses.
@@ -81,8 +81,8 @@ float3 pgVmarch(float3 ro, float3 rd, float j, float3 orig, float time) {
     float2 r = pgMap(p, j, time);
     p += rd * 0.03;
     float lp = length(p);
-    // jam: each arc its own colour, all slowly drifting through the rainbow (the original tints all arcs alike)
-    float3 col = (0.5 + 0.5 * cos(6.2831853 * (j * 0.137 + time * 0.025 + r.y * 0.25 + float3(0.0, 0.33, 0.67)))) * 1.25;
+    // jam: one colour for the whole globe at a time, slowly cycling round the colour wheel (~36 s per turn)
+    float3 col = (0.5 + 0.5 * cos(6.2831853 * (time * 0.025 + float3(0.0, 0.33, 0.67)))) * 1.25;
     col *= smoothstep(0.0, 0.015, -r.x);
     col *= smoothstep(0.04, 0.2, abs(lp - 1.1));
     col *= smoothstep(0.1, 0.34, lp);
@@ -121,10 +121,9 @@ float3 plasmaGlobe(float2 tex, float aspect, float t) {
     float3 pos = bro + brd * sph.x, pos2 = bro + brd * sph.y;
     float nz = -log(abs(pgFlow(reflect(brd, pos) * 1.2, time, time) - 0.01));
     float nz2 = -log(abs(pgFlow(reflect(brd, pos2) * 1.2, -time, time) - 0.01));
-    // jam: the glass's two tints (blue front, magenta back) drift around the colour wheel together
-    float hs = time * 0.02;
-    float3 tf = 0.32 * (0.5 + 0.5 * cos(6.2831853 * (hs + 0.62 + float3(0.0, 0.33, 0.67)))) + 0.04;
-    float3 tb = 0.55 * (0.5 + 0.5 * cos(6.2831853 * (hs + 0.85 + float3(0.0, 0.33, 0.67)))) + 0.05;
+    // jam: the glass takes the arcs' current colour (front a deeper shade, back a lighter one)
+    float3 hc = 0.5 + 0.5 * cos(6.2831853 * (time * 0.025 + float3(0.0, 0.33, 0.67)));
+    float3 tf = 0.32 * hc + 0.04, tb = 0.5 * lerp(hc, 1.0, 0.15) + 0.05;
     col += (0.1 * nz * nz * tf + 0.05 * nz2 * nz2 * tb) * 0.8;
   }
   return col * 1.3;
