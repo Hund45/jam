@@ -30,13 +30,8 @@ assert.strictEqual(count('cd x && git status | head -1'), 2, 'a pipe is one comm
 assert.strictEqual(count(`echo "a; b" && echo 'c && d'`), 2, 'separators inside quotes do not count');
 assert.strictEqual(count('$x = $(a; b); echo $x'), 2, 'subexpressions are one command');
 assert.strictEqual(count(''), 1);
-assert.strictEqual(count('Add-Type x
-$r = 1; $y = 2
-$bmp.Save()'), 1, 'a multi-line script is one command');
+assert.strictEqual(count('Add-Type x\n$r = 1; $y = 2\n$bmp.Save()'), 1, 'a multi-line script is one command');
 const ui = require('../lib/ui.cjs');
-const tbl = ui.render('| a | b |
-|---|---|
-| `x \| y` | 1 |').replace(/[[0-9;]*m/g, '');
-assert.ok(tbl.includes('x | y') && tbl.split('
-')[2].split('│').length === 2, 'escaped pipe stays inside its table cell');
+const tbl = ui.render('| a | b |\n|---|---|\n| `x \\| y` | 1 |').replace(/\x1b\[[0-9;]*m/g, '');
+assert.ok(tbl.includes('x | y') && tbl.split('\n')[2].split('│').length === 2, 'escaped pipe stays inside its table cell');
 console.log('say ok');
