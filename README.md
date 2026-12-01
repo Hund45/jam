@@ -33,7 +33,7 @@ jam --plain          no colours or animation
 | `@all …` | everyone answers (asked not to edit files at the same time) |
 | `/deep <question>` | blind round: each AI answers alone, then all answers are revealed and discussed once |
 | `/debate <topic>` | two AIs debate, each taking the position it finds convincing; a neutral third AI recaps |
-| `/in` `/out` `/only` `/lead` `/who` | change who's in the jam and who leads |
+| `/in` `/out` `/only` `/lead` `/who` | change who's in the jam and who leads (jam picks the strongest model by default) |
 | `/decide <text>` · `/propose` · `/brief` | record decisions; the lead proposes, you accept |
 | `/tokens` | token use per AI |
 | `/color <user\|claude\|codex\|gemini> <#rrggbb>` | your colours (saved) |
@@ -58,14 +58,30 @@ Each jam has a session folder (`~/.jam/sessions/<id>/`) with three shared files:
 - **`brief.md`: what you decided** (`/decide`, `/propose`). Only you put things here.
 
 **Chains:** a board task that starts with `AFTER <ai>` waits for that AI. jam holds it back and starts it once the
-other AI is done (or its board line says `| done`), so nobody spends a turn just waiting.
+other AI has finished, meaning its answer has a `done:` line or its board line says `| done`, so nobody spends a turn
+just waiting. A turn that was stopped, failed or broke off keeps the waiting AI held.
 
 **Issues:** an AI that finds a real problem in another AI's finished work adds `HH:MM:SS codex issue → claude: …` to
 `live.md`. Claude gets it after its next tool call, mid-task, through a Claude Code hook; Codex and Gemini get it
 at the top of their next prompt.
 
-**Once-only actions** (commit, push, pull request, deploy, sending something) belong to the lead, even when your
+**Once-only actions** (commit, push, tag, pull request, release, deploy, sending a message or email) belong to the lead, even when your
 message goes to everyone. Change the lead with `/lead`.
+
+**Who leads:** every prompt lists which model each AI runs and how capable it is (e.g. `codex = GPT-6 Luna, effort
+medium (light: …)`), so the AIs know who they are talking to. The lead hands out work by level: complex, multi-file
+work to strong models; reviews, tests and small edits to light ones. jam makes the strongest model that still has
+usage the lead. If you pick a weaker one with `/lead`, jam allows it but says once who would be stronger, and the
+other AIs may say so too. Once the lead runs out of usage, jam picks again.
+
+**Model ratings** (light, medium, strong, with a note and sources) come in two layers:
+
+- `lib/models-library.json` ships with jam and covers the common models;
+- `~/.jam/models.json` on your machine wins over it and gets every new rating.
+
+A model with no rating, a rating older than 60 days, or a rating it made of itself is rated again: the strongest
+*other* model with usage left looks it up on the web, so no model rates itself. Unrated models never count as weak.
+You never have to edit the files, but you can.
 
 **Long jams:** Codex and Gemini start a fresh session after a turn with more than 60k new (uncached) input tokens,
 because resumed sessions get more expensive every turn. Before that, the lead puts what the jam agreed onto the
@@ -140,7 +156,7 @@ An AI whose CLI isn't installed shows as "not installed" in the picker. You only
 ## Tests
 
 ```
-for %f in (test\*.test.cjs) do node %f     # in cmd; each test prints "ok"
+npm test
 ```
 
 ## Requirements
