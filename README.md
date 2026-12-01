@@ -36,6 +36,7 @@ jam --plain          no colours or animation
 | `/in` `/out` `/only` `/lead` `/who` | change who's in the jam and who leads (jam picks the strongest model by default) |
 | `/decide <text>` · `/propose` · `/brief` | record decisions; the lead proposes, you accept |
 | `/tokens` | token use per AI |
+| `/log` | live feed of every command, tool call, result and token count in a pane on the right (`/log` again closes it; Windows Terminal) |
 | `/color <user\|claude\|codex\|gemini> <#rrggbb>` | your colours (saved) |
 | `esc` | stops the working AIs |
 | `/quit` | leave (the jam is saved; resume it later) |
