@@ -771,6 +771,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float wob = 0.0, e = 3.0 / Resolution.y;
     float hh = akHeight(ap, Time, wob), hx = akHeight(ap + float2(e, 0.0), Time, wob), hz = akHeight(ap + float2(0.0, e), Time, wob);
     float3 n = normalize(float3(hh - hx, -e, hh - hz)), sp = float3(ap.x, hh, ap.y);
+    float g = length(float2(hx - hh, hz - hh)) / 3.0;                         // height change per pixel (for AA)
     float d1 = max(dot(normalize(float3(0.8, -0.75, 0.8) - sp), n), 0.0), d2 = max(dot(normalize(float3(0.0, -1.5, -1.0) - sp), n), 0.0);
     // Anti-aliasing without fwidth (it works on 2x2 pixel blocks and showed as blocky pixels): the normal is taken
     // over 3 px, which smooths away bumps smaller than that, and the highlights are a little wider than the original's.
@@ -781,8 +782,11 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float3 irid = hue(hh * 5.0 + fres * 1.3 + Time * 0.025);
     sk *= lerp(1.0, 1.7 * irid, 0.75);                                            // the highlights shimmer in rainbow colours
     sk += irid * fres * 0.18 * (0.4 + 0.6 * d1);                                   // a thin-film rim along the folds
-    sk = lerp(0.05 * c1, saturate(sk), 1.0 - (1.0 - 0.5 * d1) * exp(-2.0 * smoothstep(-0.1, 0.05, hh)));
-    float vein = 1.0 - smoothstep(-0.095, -0.03, hh);                            // the deep creases
+    sk = lerp(0.05 * c1, saturate(sk), 1.0 - (1.0 - 0.5 * d1) * exp(-2.0 * smoothstep(-0.1 - g, 0.05 + g, hh)));
+    // the deep creases. Anti-aliased by hand: g = how much the height changes per pixel (from the 3 px normal taps);
+    // on a steep fold the edge would cross the whole range inside one pixel and step, so it widens to ~1.5 px there.
+    float vw = max(0.0325, 1.5 * g);
+    float vein = 1.0 - smoothstep(-0.0625 - vw, -0.0625 + vw, hh);
     float pulse = 0.5 + 0.5 * sin(Time * 0.9 - akVnoise(ap * 2.2 + 4.0) * 14.0);  // waves crawling along them
     sk += float3(0.15, 1.0, 0.65) * vein * (0.12 + 0.55 * pulse * pulse * pulse);
     sk = pow(saturate(sk), 0.75); sk = sk * 0.6 + 0.4 * sk * sk * (3.0 - 2.0 * sk);
