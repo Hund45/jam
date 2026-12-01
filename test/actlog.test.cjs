@@ -48,3 +48,15 @@ test('end line shows time, a bar and tokens', () => {
   const s = strip(format({ t: 0, ai: 'claude', k: 'end', ms: 30000, ok: true, usage: { in: 12000, out: 800 }, calls: 4 }));
   assert.match(s, /done 30\.0s +█+░+ +in 12k · out 800 · 4 calls/);
 });
+
+test('a stale pane marker does not block /log from opening a new pane', () => {
+  const os = require('os'), { toggle, FILE } = require('../lib/actlog.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'actlog-')), f = path.join(dir, FILE);
+  fs.writeFileSync(f + '.view', String(process.pid));                  // a live pid, but an old heartbeat
+  const old = new Date(Date.now() - 60000); fs.utimesSync(f + '.view', old, old);
+  const wt = process.env.WT_SESSION; delete process.env.WT_SESSION;     // never open a real pane from a test
+  try { assert.match(toggle(dir), /no Windows Terminal/); } finally { if (wt) process.env.WT_SESSION = wt; }
+  assert.ok(!fs.existsSync(f + '.view'));
+  assert.ok(!fs.existsSync(f + '.stop'));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
