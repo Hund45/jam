@@ -104,21 +104,24 @@ let rating = null;
 const ratingTried = new Set();
 function rateUnknown() {
   if (rating) return rating;
-  const ms = memberModels(), todo = models.unrated(S.meta.members, ms, models.load()).filter(ai => !ratingTried.has(models.modelKey(ms[ai])));
-  if (!todo.length) return null;
-  todo.forEach(ai => ratingTried.add(models.modelKey(ms[ai])));
+  const ms = memberModels(), all = models.needsRating(S.meta.members, ms, models.load()).filter(ai => !ratingTried.has(models.modelKey(ms[ai])));
+  if (!all.length) return null;
   rating = (async () => {
     const ratings = models.load();
     const order = [...S.meta.members].sort((a, b) => models.levelOf(ratings, ms[b]) - models.levelOf(ratings, ms[a]));
-    const [who] = await usable([...new Set([S.meta.lead, ...order])].filter(a => S.meta.members.includes(a)).slice(0, 3));
-    if (!who) return;
+    const cands = [...new Set([S.meta.lead, ...order])].filter(a => S.meta.members.includes(a));
+    const ok = (await Promise.all(cands.map(async a => [a, (await usageCheck(a)).go]))).filter(([, go]) => go).map(([a]) => a);
+    const pick = models.pickRater(ok, all, ms);                   // never rates its own model
+    if (!pick) return;
+    const { who, todo } = pick;
+    todo.forEach(ai => ratingTried.add(models.modelKey(ms[ai])));
     status.log(dim(`    ${who} looks up ${todo.map(a => modelOf(a)).join(', ')} on the web to rate ${todo.length > 1 ? 'them' : 'it'}`));
     const h = runTurn(who, models.ratePrompt(todo.map(ai => ({ ai, model: ms[ai] }))), { sessionId: null, cwd: S.meta.cwd, onEvent: () => {} });
     const r = await Promise.race([h.promise, new Promise(res => setTimeout(() => { h.cancel(); res({ ok: false, error: 'timed out' }); }, 180000))]);
     addTokens(who, r.usage);
-    const got = r.ok ? models.parseRatings(r.text, who) : {};
+    const got = r.ok ? models.parseRatings(r.text, who, undefined, r.model || ms[who]) : {};
     if (!Object.keys(got).length) { status.log(dim(`    rating failed (${who}: ${r.error || 'no rating lines'})`)); return; }
-    models.save({ ...models.load(), ...got });
+    models.addLocal(got);                                          // local file only; the shipped library stays as is
     status.log(dim(`    rated: ${Object.entries(got).map(([k, v]) => `${k} ${v.level}`).join(', ')} (~/.jam/models.json)`));
     autoLead('after rating');
   })().catch(e => status.log(dim(`    rating failed: ${e.message}`))).finally(() => { rating = null; });
@@ -525,7 +528,7 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
   };
   if (mode === 'go') {
     if (goRound?.watch) clearInterval(goRound.watch);
-    goRound = { starts: {}, ends: {}, held: new Set() };
+    goRound = { starts: {}, ends: {}, finished: {}, held: new Set() };
     // A "| done" on the board releases waiting AIs at once, not only when a turn ends (2026-12-01: codex, AFTER
     // claude, sat held while claude's line already said done, because claude's turn was still running).
     let seenBoard = boardMtime(); const round = goRound, born = Date.now();
@@ -565,7 +568,11 @@ function resumeWaiting() {
   const ready = live.readyToResume(live.waits(board, S.meta.members), { ...goRound, boardDone: live.doneOnBoard(board, S.meta.members) },
     a => lane(a).busy || lane(a).pending.length > 0);
   for (const { ai, deps } of ready) {
-    goRound.held.delete(ai); goRound.starts[ai] = Date.now();       // one start per finish, even if this turn fails
+    // A dep released by its "| done" board line counts as finished now; its turn ending later is not a second
+    // finish (2026-12-01: codex was released twice, once by claude's board line and again by claude's turn end).
+    const now = Date.now();
+    for (const d of deps) if (!(goRound.finished[d] >= (goRound.starts[d] || 0))) goRound.finished[d] = now - 1;
+    goRound.held.delete(ai); goRound.starts[ai] = now;              // one start per finish, even if this turn fails
     const ev = S.add({ kind: 'resume', ai, deps });
     status.log(dim(`    ${deps.join(' and ')} finished; ${ai} picks up its task now`));
     lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
@@ -588,8 +595,9 @@ async function runLane(ai) {
         await agreeing;
       }
       const goTurn = goRound && mode.startsWith('go') ? goRound : null;   // chains: when this go turn started/ended
-      if (goTurn) goTurn.starts[ai] = Date.now();
-      await runJob({
+      const started = Date.now();
+      if (goTurn) goTurn.starts[ai] = started;
+      const { r: turn } = await runJob({
         ai, prompt: packetFor(ai, mode), task: last.text, sessionId: S.provider(ai).sessionId,
         effort: batch.every(b => effortFor(ai, b.text, b.think)) ? effortFor(ai, last.text, last.think) : undefined,
         images: batch.flatMap(b => b.images.map(p => p.file)),
@@ -601,7 +609,15 @@ async function runLane(ai) {
           printAnswer(ai, r.text);
         },
       }, { handles: w.handles });
-      if (goTurn) goTurn.ends[ai] = Date.now();                     // failed turns too: nobody stays stuck
+      if (goTurn) {
+        goTurn.ends[ai] = Date.now();
+        // Only a turn that really finished releases the AIs waiting for it; a stopped or broken-off one says so.
+        if (live.finishedTurn(turn)) { if (!(goTurn.finished[ai] >= started)) goTurn.finished[ai] = goTurn.ends[ai]; }   // already counted via its board line
+        else {
+          const board = readBoard(), waiting = [...live.waits(board, S.meta.members)].filter(([a, deps]) => deps.includes(ai) && !live.doneOnBoard(board, S.meta.members).has(ai)).map(([a]) => a);
+          if (waiting.length) status.log(dim(`    ${ai} stopped without finishing; ${waiting.join(', ')} stay${waiting.length > 1 ? '' : 's'} held (a "| done" on its board line releases ${waiting.length > 1 ? 'them' : 'it'})`));
+        }
+      }
       if (goRound) setImmediate(resumeWaiting);   // after EVERY turn: a held AI that answered a plain message meanwhile still gets its task
     }
   } finally {

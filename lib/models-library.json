@@ -1,0 +1,52 @@
+{
+  "_about": "Built-in model ratings shipped with jam. ~/.jam/models.json overrides them; models in neither are rated by an AI via web search; ratings older than 60 days are looked up again. An AI never rates its own model.",
+  "claude-opus-5-5": {
+    "level": "strong",
+    "note": "Top-tier agentic coding (#2 on Arena's coding leaderboard); weak on secure-code tests, higher cost per task",
+    "sources": [
+      "https://arena.ai/leaderboard/agent/code/models/claude-opus-5.5-max-5ba8",
+      "https://digg.com/ai/ae4gv82o",
+      "https://www.endorlabs.com/learn/opus-5-5-6x-cheaper-and-2x-faster-than-fable-5-1-but-memorization-keeps-it-off-the-top-spot",
+      "https://www.sonarsource.com/blog/claude-opus-5-5-an-evaluation/"
+    ],
+    "by": "claude",
+    "byModel": "claude-opus-5-5",
+    "at": "2026-12-01"
+  },
+  "gpt-6-luna": {
+    "level": "light",
+    "note": "OpenAI's cheapest, fastest GPT-6 tier for focused high-volume tasks; few independent benchmarks",
+    "sources": [
+      "https://developers.openai.com/api/docs/models/gpt-6-luna.md",
+      "https://thenewstack.io/openai-gpt-6-sol-luna-release/",
+      "https://openrouter.ai/openai/gpt-6-luna"
+    ],
+    "by": "claude",
+    "byModel": "claude-opus-5-5",
+    "at": "2026-12-01"
+  },
+  "gemini-3.8-flash": {
+    "level": "medium",
+    "note": "Google's strongest Flash model, aimed at agents and long-horizon coding; below Pro/flagship tier",
+    "sources": [
+      "https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash",
+      "https://deepmind.google/models/model-cards/gemini-3-8-flash/",
+      "https://ai.google.dev/gemini-api/docs/latest-model?hl=en"
+    ],
+    "by": "claude",
+    "byModel": "claude-opus-5-5",
+    "at": "2026-12-01"
+  },
+  "gpt-6-astra": {
+    "level": "strong",
+    "note": "OpenAI flagship of the GPT-6 family for complex reasoning and coding; above Sol and Luna",
+    "sources": [
+      "https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6-astra",
+      "https://playground.roboflow.com/models/compare/gpt-6-astra-vs-gpt-6-luna",
+      "https://artificialanalysis.ai/models/releases/comparisons/gpt-6-astra-vs-gpt-5-6-luna"
+    ],
+    "by": "claude",
+    "byModel": "claude-opus-5-5",
+    "at": "2026-12-01"
+  }
+}

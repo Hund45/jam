@@ -99,6 +99,15 @@ assert.deepStrictEqual(L.readyToResume(W, R({ held: new Set(['codex']), ends: { 
 assert.deepStrictEqual(L.readyToResume(W, R({ starts: { codex: 3 }, ends: { claude: 2, codex: 9, gemini: 8 } })), [{ ai: 'codex', deps: ['claude', 'gemini'] }], 'gemini ended at 8, during codex turn 3..9');
 assert.deepStrictEqual(L.readyToResume(W, R({ starts: { codex: 9 }, ends: { claude: 2, codex: 10, gemini: 8 } })), [], 'started after its deps: it saw them');
 assert.deepStrictEqual(L.readyToResume(W, R({ starts: { codex: 3 }, ends: { claude: 2, codex: 9, gemini: 8 } }), a => a === 'codex'), [], 'busy AIs are left alone');
+// a turn that ended without finishing (stopped, failed, broke off) releases nobody
+assert.deepStrictEqual(L.readyToResume(W, R({ held: new Set(['codex']), ends: { claude: 5, gemini: 8 }, finished: { gemini: 8 } })), [], 'claude broke off: codex stays held');
+assert.deepStrictEqual(L.readyToResume(W, R({ held: new Set(['codex']), ends: { claude: 5, gemini: 8 }, finished: { gemini: 8 }, boardDone: new Set(['claude']) })).length, 1, 'its | done board line still releases');
+// released by claude's board line at 10 (finished counted as 9); claude's turn ends at 12, codex's at 15: no 2nd release
+assert.deepStrictEqual(L.readyToResume(new Map([['codex', ['claude']]]), R({ starts: { claude: 1, codex: 10 }, ends: { claude: 12, codex: 15 }, finished: { claude: 9 }, boardDone: new Set(['claude']) })), [], 'no double release');
+assert.ok(L.finishedTurn({ ok: true, text: 'all good\ndone: built x (a.cjs)' }));
+assert.ok(L.finishedTurn({ ok: true, text: '**done:** built x' }), 'markdown bold');
+assert.ok(!L.finishedTurn({ ok: true, text: 'Now wiring the tests.' }), 'broke off mid-work');
+assert.ok(!L.finishedTurn({ ok: false, cancelled: true, text: 'done: x' }), 'cancelled');
 assert.deepStrictEqual([...L.doneOnBoard(chain, ms)], ['claude', 'codex']);
 
 // issues: lines for me (or all) from others; the hook reads only what is new
