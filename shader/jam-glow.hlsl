@@ -164,6 +164,10 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     if (isData(s)) { rowY = y; kind = 1.0; break; }
     if (isOff(s)) { rowY = y; kind = 3.0; break; }
     if (isMarker(s)) { rowY = y; kind = 2.0; break; }
+    // every jam line printed while /vibe glows carries a preset cell in its first column (long answers have no
+    // spacer marker for screens): also ambient. Checked after the centre, so an off row still wins on its own row.
+    float3 s0 = shaderTexture.SampleLevel(samplerState, float2(2.5 * px.x, y), 0).rgb;
+    if (isPresetCell(s0)) { rowY = y; kind = 2.0; break; }
   }
   if (kind == 0.0) return col;
   rowY = (floor(rowY / px.y) + 0.5) * px.y;          // a pixel centre: on the edge, colours blend and checks miss

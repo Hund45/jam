@@ -324,6 +324,8 @@ function markerLine(kind = 'on') {
   const g = 3 + 16 * ((status.preset || 0) & 15);   // first cell (B 252) carries the full preset number
   return `\x1b[48;2;${status.preset || 0};${g};252m \x1b[48;2;0;${g};${kind === 'off' ? 237 : 238}m${' '.repeat(w - 1)}\x1b[0m`;
 }
+// The same preset cell on every printed line (ui.tagLines): long answers have no spacer for many screens.
+ui.setLineTag(() => status.vibe && status.glow !== 'off' ? `\x1b[48;2;${status.preset || 0};${3 + 16 * ((status.preset || 0) & 15)};252m ` : '');
 
 // Windows Terminal OSC 11 changes its default background and repaints the whole shader surface.
 // Do not use it as a live audio transport; the footer's single data row carries the signal cheaply.
