@@ -206,7 +206,13 @@ function markerLine(kind = 'on') {
 
 // The short status lines ("Checking X.") each AI wrote during its turn: shown live in the footer; the answer then
 // shows only "▸ N steps" (the full list only when the AI fails, to show how far it got).
-const turnSays = {}, turnCalls = {};
+const turnSays = {}, turnCalls = {}, turnCmds = {};
+// "3 updates · 5 calls · 9 commands": commands only when a call ran several (Codex packs "a; b; c" into one call).
+function tally(ai) {
+  const n = turnSays[ai]?.length || 0, c = turnCalls[ai] || 0, k = turnCmds[ai] || 0;
+  const plural = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
+  return [n && plural(n, 'update'), c && plural(c, 'call'), k > c && plural(k, 'command')].filter(Boolean).join(' · ');
+}
 const sayBlock = (ai, says) => says.map(s => `   ${rgb(meta(ai).color, '▸')} ${dim(s)}`).join('\n');
 
 function printAnswer(ai, text, label) {
@@ -216,10 +222,9 @@ function printAnswer(ai, text, label) {
   status.log(` ${rgb(meta(ai).color, '●')} ${bold(tag(ai))}  ${dim(modelOf(ai) + (label ? ' · ' + label : '') + tok)}`);
   // The steps were shown live; the answer only counts them: status lines written and tool calls made (an AI that
   // batches 20 reads behind one status line shows "1 update · 20 calls", not "1 step").
-  const n = turnSays[ai]?.length || 0, c = turnCalls[ai] || 0;
-  const plural = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
-  if (n || c) status.log(`   ${rgb(meta(ai).color, '▸')} ${dim([n && plural(n, 'update'), c && plural(c, 'call')].filter(Boolean).join(' · '))}`);
-  delete turnSays[ai]; delete turnCalls[ai];
+  const t = tally(ai);
+  if (t) status.log(`   ${rgb(meta(ai).color, '▸')} ${dim(t)}`);
+  delete turnSays[ai]; delete turnCalls[ai]; delete turnCmds[ai];
   status.log('');
   const m = markerLine();
   const body = ui.render(text.trim());
@@ -232,7 +237,7 @@ async function runJob(j, { hold = false, handles }) {
   const bar = rgb(meta(j.ai).color, '│');
   let lastAt = Date.now(), lastLine = 'started';
   const says = turnSays[j.ai] = [];
-  turnCalls[j.ai] = 0;
+  turnCalls[j.ai] = 0; turnCmds[j.ai] = 0;
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
@@ -240,6 +245,7 @@ async function runJob(j, { hold = false, handles }) {
       lastLine = t.split('\n')[0];
       if (!t.includes('\n') && t.length <= 160) {                  // a status line: live in the footer, kept for the answer
         says.push(t);
+        status.counts(j.ai, tally(j.ai));
         status.activity(j.ai, '');                                   // a new status line: the old step is over
         if (!status.say(j.ai, t)) status.log(`  ${bar} ${rgb(meta(j.ai).color, j.ai.padEnd(7) + '▸')} ${t}`);   // no footer: inline
         return;
@@ -250,7 +256,8 @@ async function runJob(j, { hold = false, handles }) {
       return;
     }
     lastLine = ev.text;
-    turnCalls[j.ai]++;
+    turnCalls[j.ai]++; turnCmds[j.ai] += ev.cmds || 1;
+    status.counts(j.ai, tally(j.ai));                               // live counter next to the AI's name
     watchWrite(j.ai, ev.text);
     if (!status.activity(j.ai, ev.text)) status.log(`  ${bar} ${dim(j.ai.padEnd(7) + ev.text)}`);   // tool steps: footer only
   } });
