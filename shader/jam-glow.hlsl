@@ -149,6 +149,15 @@ float akHeight(float2 p, float t, float wob) {
   float2 vv = akRot(float2(akFbm(p + 3.7 * v, 3), akFbm(p - 2.7 * v.yx + 0.7, 3)), -1.0 + t * 0.2315 - 0.6 * wob);
   return 0.4 * tanh(3.0 * akFbm(p + 1.4 * vv, 3)) / 3.0;
 }
+// The same skin with fewer octaves (about half the cost): the large shapes only, for alienlab's extra samples
+// (thickness toward the light, shadow march). Smooth, so the shadows and the glow-through never sparkle.
+float akHeightLo(float2 p, float t) {
+  float a = 0.005 * t;
+  p += 5.0 * float2(cos(a), sin(sqrt(0.5) * a)); p = p * 2.0 + 13.0;
+  float2 v = akRot(float2(akFbm(p, 3), akFbm(p + 0.7, 3)), 1.0 + t * 0.1);
+  float2 vv = akRot(float2(akFbm(p + 3.7 * v, 2), akFbm(p - 2.7 * v.yx + 0.7, 2)), -1.0 + t * 0.2315);
+  return 0.4 * tanh(3.0 * akFbm(p + 1.4 * vv, 2)) / 3.0;
+}
 
 float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   float4 col = shaderTexture.Sample(samplerState, tex);
@@ -782,22 +791,49 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     sk = lerp(0.05 * c1, saturate(sk), 1.0 - (1.0 - 0.5 * d1) * exp(-2.0 * smoothstep(-0.1, 0.05, hh)));
     if (preset == 27.0) {
       // The original lights the skin without a viewer, so its highlights are soft blobs that never look wet. Here:
-      // a viewer above the screen, crease shadow from the height (low = deep), then LAB_VARIANT 1 wet gloss,
-      // 2 light through the thin ridges, 3 both. Same lights, same colours.
+      // a viewer above the screen and crease shadow from the height (high hh = ridge, low = crease), then
+      // LAB_VARIANT: 1 wet gloss, 2 light through the skin, 3 both, 4 = 3 + soft self-shadows,
+      // 5 = 4 + a wet clearcoat reflecting two studio softboxes. Same lights, same colours.
+      const int lv = LAB_VARIANT;
       float3 L1 = normalize(float3(0.8, -0.75, 0.8) - sp), L2 = normalize(float3(0.0, -1.5, -1.0) - sp);
       float3 V = normalize(float3(0.0, -2.5, 0.0) - sp);
-      float nv = saturate(dot(n, V));
+      float nv = saturate(dot(n, V)), F = 0.04 + 0.96 * pow(1.0 - nv, 5.0);    // Schlick: wetter at grazing angles
       float cav = lerp(0.55, 1.0, smoothstep(-0.11, 0.06, hh));                  // the creases sit in shadow
-      sk *= cav;
-      if (LAB_VARIANT != 2) {                                                    // wet gloss: sharp, angle-dependent
-        float F = 0.04 + 0.96 * pow(1.0 - nv, 5.0);                              // Schlick: wetter at grazing angles
-        float s1 = pow(saturate(dot(n, normalize(L1 + V))), 40.0), s2 = pow(saturate(dot(n, normalize(L2 + V))), 20.0);
-        sk += (c1 * s1 * 0.9 + c2 * s2 * 0.35) * (0.3 + 0.7 * F) * cav;
+      float sh = 1.0, h0 = hh;
+      if (lv >= 2) h0 = akHeightLo(ap, Time);                                    // the large shapes, for the samples below
+      if (lv >= 4) {
+        // Soft self-shadows: walk from the point toward the key light over the large shapes; a ridge that rises above
+        // the light ray darkens it, softly by how far (a low, grazing light so the folds throw real shadows).
+        float2 dl = normalize(L1.xz);
+        [unroll] for (int k = 1; k <= 2; k++) {                                  // 2 samples: 3 cost 144 fps in 5
+          float t = 0.055 * k, hq = akHeightLo(ap + dl * t, Time);
+          sh = min(sh, saturate(0.5 + 9.0 * (h0 + t * 0.45 - hq)));
+        }
+        sh = sh * sh * (3.0 - 2.0 * sh);
       }
-      if (LAB_VARIANT != 1) {                                                    // light through the skin
-        float thin = smoothstep(-0.02, 0.12, hh) * (1.0 - 0.5 * nv);             // ridge tops and fold edges
-        float wrap = saturate((dot(n, L2) + 0.7) / 1.7);                         // soft light that wraps round the ridge
-        sk += c2 * float3(1.0, 0.5, 0.35) * thin * wrap * 0.3;                   // the warm rim light, deepened by the flesh
+      sk *= cav * lerp(0.35, 1.0, sh);
+      if (lv != 2) {                                                             // wet gloss: sharp, angle-dependent
+        float s1 = pow(saturate(dot(n, normalize(L1 + V))), 40.0), s2 = pow(saturate(dot(n, normalize(L2 + V))), 20.0);
+        sk += (c1 * s1 * 0.9 * sh + c2 * s2 * 0.35) * (0.3 + 0.7 * F) * cav;
+      }
+      if (lv >= 2) {
+        // Light through the skin (subsurface): how much skin lies between this point and the warm light (does the
+        // surface rise toward it?) sets the thickness; Beer-Lambert absorption turns thick flesh deep red and thin
+        // flesh bright orange. It shows most on the side turned away from the light and on the ridge tops.
+        float2 d2 = normalize(L2.xz);
+        float hl = akHeightLo(ap + d2 * 0.05, Time);
+        float tk = saturate(0.45 + (hl - h0) * 7.0 - smoothstep(0.0, 0.12, h0) * 0.35);   // ridges are thin
+        float3 tr = exp(-tk * float3(1.6, 3.8, 5.5));                            // red passes, blue is absorbed
+        float away = saturate(0.6 - 0.5 * dot(n, L2));                           // the far side of the fold
+        float ridge = smoothstep(-0.04, 0.1, h0);
+        sk += c2 * tr * (0.35 * away + 0.25 * ridge) * (1.0 - 0.4 * nv) * 0.9;
+      }
+      if (lv >= 5) {
+        // Clearcoat: a thin wet layer on top reflects two studio softboxes (a large cold one in the key light's
+        // place, a warm strip at the rim light's), sharp where the coat faces them, scaled by the fresnel term.
+        float3 R = reflect(-V, n);
+        float b1 = smoothstep(0.86, 0.96, dot(R, L1)), b2 = smoothstep(0.93, 0.985, dot(R, L2));
+        sk += (c1 * b1 * sh + c2 * 0.6 * b2) * (0.15 + 0.85 * F) * 0.8;
       }
     }
     sk = pow(saturate(sk), 0.75); sk = sk * 0.6 + 0.4 * sk * sk * (3.0 - 2.0 * sk);

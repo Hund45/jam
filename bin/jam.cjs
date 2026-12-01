@@ -48,9 +48,9 @@ const deviceLabel = d => d === 'loopback' ? 'speakers' : d;
 const PRESETS = [null, null, 'bloom', 'ripple', null, 'matrix', null, null, 'warp', null, 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring', 'alien', 'plasma', 'plasmalab', 'alienlab'];   // glow looks; index = shader preset id (null = removed look, ids stay stable)
 status.preset = PRESETS.indexOf(prefs.get().vibePreset); if (status.preset < 0) status.preset = 2;   // unknown/removed look: bloom
 // Lab looks: experiments on a reference look, picked with /vibe <lab> 1-3 (LAB_VARIANT in the live shader).
-const LABS = { plasmalab: { pref: 'vibeLab', names: ['', 'gas colours', 'per-tentacle tint', 'heat'] }, alienlab: { pref: 'vibeAlienLab', names: ['', 'wet gloss', 'light through the skin', 'gloss + light through the skin'] } };
+const LABS = { plasmalab: { pref: 'vibeLab', names: ['', 'gas colours', 'per-tentacle tint', 'heat'] }, alienlab: { pref: 'vibeAlienLab', names: ['', 'wet gloss', 'light through the skin', 'gloss + light through the skin', '3 + soft self-shadows', '4 + wet clearcoat reflections'] } };
 const labVariant = () => { const L = LABS[PRESETS[status.preset]]; return L ? prefs.get()[L.pref] || 1 : 1; };
-ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
+ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
 let S; // Session
 const meta = ai => AIS[ai];
 const actLog = (ai, entry) => { if (S && S.dir) actlog.writer(S.dir)(ai, entry); };   // /log pane feed
@@ -251,7 +251,7 @@ In the conversation:
   /brief                  show the brief · /tokens token use per AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to what your speakers play · /vibe device <input> picks an input (remembered; "speakers" resets)
-  /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring|alien|plasma|plasmalab [1-3]|alienlab [1-3]   pick the glow's look · /vibe next cycles (saved)
+  /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring|alien|plasma|plasmalab [1-3]|alienlab [1-5]   pick the glow's look · /vibe next cycles (saved)
   esc                     stop the AIs that are working`;
 }
 
@@ -843,8 +843,8 @@ async function handle(line) {
           let lab = '';
           const L = LABS[first];
           if (L) {
-            const n = /^\S+\s+([1-3])\b/.exec(args);
-            if (n) { args = args.replace(/^(\S+)\s+[1-3]\b/, '$1'); prefs.set({ [L.pref]: +n[1] }); }
+            const n = /^\S+\s+([1-9])\b/.exec(args);
+            if (n && L.names[+n[1]]) { args = args.replace(/^(\S+)\s+[1-9]\b/, '$1'); prefs.set({ [L.pref]: +n[1] }); }
             const v = prefs.get()[L.pref] || 1;
             lab = ` ${v} (${L.names[v]})`;
           }
