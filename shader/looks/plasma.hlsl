@@ -8,7 +8,7 @@
 //  - the iChannel0 noise texture is replaced by procedural value noise (same role, different pattern);
 //  - no mouse input; pixels whose view ray misses the globe skip the lightning (same image, much less work);
 //  - 11 instead of 13 lightning arcs, to stay above 144 fps at 2560x1440 on an RTX 2070 SUPER;
-//  - colours: arcs and glass share one hue at a time, which cycles slowly around the colour wheel;
+//  - colours: the original palette, hue-rotated as a whole so it cycles slowly around the colour wheel;
 //  - returns the colour instead of writing fragColor (jam adds it behind the terminal text).
 // jam joins this file in front of jam-glow.hlsl when /vibe loads the shader (lib/glow.cjs), so the two keep their
 // own licenses.
@@ -19,6 +19,10 @@
 #define PG_MAX_ITER 35
 #define PG_FAR 6.0
 
+float3 pgHueRot(float3 c, float a) {                       // rotate a colour's hue (Rodrigues around (1,1,1))
+  const float3 k = 0.57735027; float ca = cos(a);
+  return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
+}
 float2 pgRot(float2 v, float a) { float c = cos(a), s = sin(a); return float2(c * v.x - s * v.y, s * v.x + c * v.y); }
 float pgHash(float n) { return frac(sin(n) * 43758.5453); }
 float pgNoise1(float x) {                                   // was a 1D lookup in the noise texture
@@ -81,8 +85,7 @@ float3 pgVmarch(float3 ro, float3 rd, float j, float3 orig, float time) {
     float2 r = pgMap(p, j, time);
     p += rd * 0.03;
     float lp = length(p);
-    // jam: one colour for the whole globe at a time, slowly cycling round the colour wheel (~36 s per turn)
-    float3 col = (0.5 + 0.5 * cos(6.2831853 * (time * 0.025 + float3(0.0, 0.33, 0.67)))) * 1.25;
+    float3 col = sin(float3(1.05, 2.5, 1.52) * 3.94 + r.y) * 0.85 + 0.4;
     col *= smoothstep(0.0, 0.015, -r.x);
     col *= smoothstep(0.04, 0.2, abs(lp - 1.1));
     col *= smoothstep(0.1, 0.34, lp);
@@ -121,10 +124,9 @@ float3 plasmaGlobe(float2 tex, float aspect, float t) {
     float3 pos = bro + brd * sph.x, pos2 = bro + brd * sph.y;
     float nz = -log(abs(pgFlow(reflect(brd, pos) * 1.2, time, time) - 0.01));
     float nz2 = -log(abs(pgFlow(reflect(brd, pos2) * 1.2, -time, time) - 0.01));
-    // jam: the glass takes the arcs' current colour (front a deeper shade, back a lighter one)
-    float3 hc = 0.5 + 0.5 * cos(6.2831853 * (time * 0.025 + float3(0.0, 0.33, 0.67)));
-    float3 tf = 0.32 * hc + 0.04, tb = 0.5 * lerp(hc, 1.0, 0.15) + 0.05;
-    col += (0.1 * nz * nz * tf + 0.05 * nz2 * nz2 * tb) * 0.8;
+    col += (0.1 * nz * nz * float3(0.12, 0.12, 0.5) + 0.05 * nz2 * nz2 * float3(0.55, 0.2, 0.55)) * 0.8;
   }
-  return col * 1.3;
+  // jam: the original colours, slowly cycled as a whole: the finished colour is rotated around the grey axis, so
+  // white stays white and the core-to-tip gradient and the glass keep their original relationship (~36 s per turn).
+  return max(pgHueRot(col * 1.3, time * 0.025 * 6.2831853), 0.0);
 }
