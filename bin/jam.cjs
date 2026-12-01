@@ -8,6 +8,7 @@ const { glowActive } = require('../lib/glow.cjs');
 const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin } = require('../lib/adapters.cjs');
 const { Session, prefs } = require('../lib/store.cjs');
 const live = require('../lib/live.cjs');
+const models = require('../lib/models.cjs');
 const { freshReason, agreedPrompt, parseAgreed, addAgreed } = live;
 const ui = require('../lib/ui.cjs');
 const { rgb, dim, bold, md, Status } = ui;
@@ -63,7 +64,66 @@ if (Array.isArray((prefs.get().colors || {}).user)) ui.setUserColor(prefs.get().
 
 // Which model answers: last one an AI reported in this jam, else its CLI config.
 function modelOf(ai) { return prettyModel((S && S.meta.models && S.meta.models[ai]) || configModel(ai)); }
-function noteModel(ai, r) { if (r && r.model) { (S.meta.models ||= {})[ai] = r.model; S.saveMeta(); } }
+function noteModel(ai, r) {
+  if (!r || !r.model) return;
+  const before = S.meta.models?.[ai];
+  (S.meta.models ||= {})[ai] = r.model; S.saveMeta();
+  if (models.modelKey(before) !== models.modelKey(r.model)) setImmediate(rateUnknown);   // switched model: rate it if new
+}
+
+// ---- models: roster, AI-made ratings, the strongest available AI leads -------------------------
+const rawModel = ai => (S.meta.models && S.meta.models[ai]) || configModel(ai);
+const memberModels = () => Object.fromEntries(S.meta.members.map(ai => [ai, rawModel(ai)]));
+// Unless the user picked the lead with /lead, the strongest rated model leads (ties keep the current lead).
+// /lead to a weaker model: allowed, but say so once.
+function leadWarning() {
+  const ratings = models.load(), ms = memberModels();
+  const top = models.strongest(S.meta.members, ms, ratings, S.meta.lead);
+  if (top && top !== S.meta.lead) console.log(dim(`  note: ${S.meta.lead} runs ${modelOf(S.meta.lead)} (${(ratings[models.modelKey(ms[S.meta.lead])] || {}).level || 'not rated'}); ${top} runs ${modelOf(top)} (${ratings[models.modelKey(ms[top])].level}). For complex work: /lead ${top}`));
+}
+// Only AIs with usage left count (Codex review 2026-12-01: "strongest available", not just strongest). A lead the
+// user picked stays while it can answer; once it is out of usage, jam picks again.
+async function autoLead(why) {
+  try {
+    if (S.meta.members.length < 2) return;
+    const checks = await Promise.all(S.meta.members.map(async a => [a, (await usageCheck(a)).go]));
+    const avail = checks.filter(([, go]) => go).map(([a]) => a);
+    const leadOut = !avail.includes(S.meta.lead);
+    if (S.meta.leadByUser && !leadOut) return;
+    const ratings = models.load(), ms = memberModels();
+    const top = models.strongest(S.meta.members, ms, ratings, S.meta.lead, avail);
+    if (!top || top === S.meta.lead) return;
+    const was = S.meta.lead;
+    S.meta.lead = top; S.meta.leadByUser = false; S.saveMeta();
+    const lv = (ratings[models.modelKey(ms[top])] || {}).level || 'not rated';
+    status.log(dim(`    lead: ${top} (${modelOf(top)}, ${lv}) instead of ${was} (${leadOut ? 'out of usage' : modelOf(was)}) · ${why} · /lead overrides`));
+  } catch (e) { status.log(dim(`    lead check failed: ${e.message}`)); }
+}
+// Models nobody rated yet: one AI looks them up on the web and writes ~/.jam/models.json.
+let rating = null;
+const ratingTried = new Set();
+function rateUnknown() {
+  if (rating) return rating;
+  const ms = memberModels(), todo = models.unrated(S.meta.members, ms, models.load()).filter(ai => !ratingTried.has(models.modelKey(ms[ai])));
+  if (!todo.length) return null;
+  todo.forEach(ai => ratingTried.add(models.modelKey(ms[ai])));
+  rating = (async () => {
+    const ratings = models.load();
+    const order = [...S.meta.members].sort((a, b) => models.levelOf(ratings, ms[b]) - models.levelOf(ratings, ms[a]));
+    const [who] = await usable([...new Set([S.meta.lead, ...order])].filter(a => S.meta.members.includes(a)).slice(0, 3));
+    if (!who) return;
+    status.log(dim(`    ${who} looks up ${todo.map(a => modelOf(a)).join(', ')} on the web to rate ${todo.length > 1 ? 'them' : 'it'}`));
+    const h = runTurn(who, models.ratePrompt(todo.map(ai => ({ ai, model: ms[ai] }))), { sessionId: null, cwd: S.meta.cwd, onEvent: () => {} });
+    const r = await Promise.race([h.promise, new Promise(res => setTimeout(() => { h.cancel(); res({ ok: false, error: 'timed out' }); }, 180000))]);
+    addTokens(who, r.usage);
+    const got = r.ok ? models.parseRatings(r.text, who) : {};
+    if (!Object.keys(got).length) { status.log(dim(`    rating failed (${who}: ${r.error || 'no rating lines'})`)); return; }
+    models.save({ ...models.load(), ...got });
+    status.log(dim(`    rated: ${Object.entries(got).map(([k, v]) => `${k} ${v.level}`).join(', ')} (~/.jam/models.json)`));
+    autoLead('after rating');
+  })().catch(e => status.log(dim(`    rating failed: ${e.message}`))).finally(() => { rating = null; });
+  return rating;
+}
 
 // Tokens: what actually counts = new input (input minus cache reads; cache writes included) + output.
 // Cached input is the same context re-read on every tool call: cheap, so it is only shown in /tokens.
@@ -191,6 +251,15 @@ const GO_LINES = {
   go: '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Keep the jam board (below) current and stay in the files it gives you. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
 };
 
+// Search first, plus (with two or more AIs) who runs which model and what that means for the lead.
+function teamLines(ai) {
+  let t = '\nIf a name, model, tool or fact is new to you, search the web before answering; do not guess and do not just say you do not know it.';
+  if (S.meta.members.length > 1) {
+    const ratings = models.load(), ms = memberModels();
+    t += models.roster(S.meta.members, ms, ratings, prettyModel, S.meta.lead) + models.leadNote(ai, S.meta.members, ms, ratings, S.meta.lead);
+  }
+  return t;
+}
 function framing(ai, mode) {
   const others = S.meta.members.filter(m => m !== ai).map(m => meta(m).name).join(', ') || 'nobody else yet';
   return `[jam] You are ${meta(ai).name} in a jam: one shared terminal conversation between the user and several AIs (also in: ${others}).
@@ -199,7 +268,7 @@ Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conv
 Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.
 If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.
 While you work with tools, keep the user posted like in your own CLI: before each step write one short plain line of text, e.g. "Checking whether the repo is in sync." or "Found it: the label ignores members; fixing that next." The user sees these live; the final reply still sums it up.
-Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to. Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to. Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
@@ -337,6 +406,7 @@ async function runJob(j, { hold = false, handles }) {
   if (!r.ok && !r.cancelled) {
     if (r.limited) {
       usageMark(j.ai, r.error);
+      if (j.ai === S.meta.lead) autoLead('the lead ran out of usage');   // pick an available lead at once
       status.log(`  ${rgb([230, 150, 70], '✗')} ${tag(j.ai)} ${rgb([230, 150, 70], 'ran out of usage and will not answer')} ${dim('· ' + r.error)}`);
       status.log(dim(`    /out ${j.ai}, or wait for the reset and send it again`));
     } else status.log(`  ${rgb([200, 120, 90], '✗')} ${tag(j.ai)} ${dim(r.error)}`);
@@ -454,7 +524,16 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
     else runLane(ai);
   };
   if (mode === 'go') {
+    if (goRound?.watch) clearInterval(goRound.watch);
     goRound = { starts: {}, ends: {}, held: new Set() };
+    // A "| done" on the board releases waiting AIs at once, not only when a turn ends (2026-12-01: codex, AFTER
+    // claude, sat held while claude's line already said done, because claude's turn was still running).
+    let seenBoard = boardMtime(); const round = goRound, born = Date.now();
+    round.watch = setInterval(() => {
+      if (goRound !== round || Date.now() - born > 3600000) return clearInterval(round.watch);
+      const m = boardMtime();
+      if (m !== seenBoard) { seenBoard = m; resumeWaiting(); }
+    }, 2000);
     // Staggered go: the lead writes the split onto the board first; the others start once it is there (max 90 s),
     // so two AIs never both grab the same task again.
     const lead = targets.includes(S.meta.lead) ? S.meta.lead : targets[0];
@@ -522,7 +601,8 @@ async function runLane(ai) {
           printAnswer(ai, r.text);
         },
       }, { handles: w.handles });
-      if (goTurn) { goTurn.ends[ai] = Date.now(); setImmediate(resumeWaiting); }   // failed turns too: nobody stays stuck
+      if (goTurn) goTurn.ends[ai] = Date.now();                     // failed turns too: nobody stays stuck
+      if (goRound) setImmediate(resumeWaiting);   // after EVERY turn: a held AI that answered a plain message meanwhile still gets its task
     }
   } finally {
     l.busy = false;
@@ -707,8 +787,9 @@ function setMembers(next, why) {
   for (const ai of next.filter(a => !before.includes(a))) S.add({ kind: 'member', action: 'in', ai });
   for (const ai of before.filter(a => !next.includes(a))) S.add({ kind: 'member', action: 'out', ai });
   S.meta.members = next;
-  if (!next.includes(S.meta.lead)) S.meta.lead = next[0];
+  if (!next.includes(S.meta.lead)) { S.meta.lead = next[0]; S.meta.leadByUser = false; }
   S.saveMeta();
+  setImmediate(() => { rateUnknown(); autoLead('membership changed'); });
   prefs.set({ selection: next });
   console.log(dim(`  ${why} · in: `) + next.map(tag).join(dim(', ')) + dim(` · lead: ${S.meta.lead}`));
 }
@@ -783,7 +864,7 @@ async function handle(line) {
       case '/in': if (known(arg) && !S.meta.members.includes(arg)) setMembers([...S.meta.members, arg], `${arg} joined`); return true;
       case '/out': if (known(arg)) { if (S.meta.members.length === 1) console.log(dim('  last one in; use /only to swap.')); else setMembers(S.meta.members.filter(m => m !== arg), `${arg} left`); } return true;
       case '/only': if (known(arg)) setMembers([arg], `only ${arg}`); return true;
-      case '/lead': if (known(arg)) { if (!S.meta.members.includes(arg)) setMembers([...S.meta.members, arg], `${arg} joined`); S.meta.lead = arg; S.saveMeta(); console.log(dim(`  lead: ${arg}`)); } return true;
+      case '/lead': if (known(arg)) { if (!S.meta.members.includes(arg)) setMembers([...S.meta.members, arg], `${arg} joined`); S.meta.lead = arg; S.meta.leadByUser = true; S.saveMeta(); console.log(dim(`  lead: ${arg}`)); leadWarning(); } return true;
       case '/deep': if (!arg) console.log(dim('  /deep <question>')); else await deep(arg); return true;
       case '/debate': await debate(arg); return true;
       case '/tokens': {
@@ -873,6 +954,7 @@ async function start() {
   const exp = S.meta.members.filter(m => AIS[m].experimental);
   console.log(`\n  ${bold('jam')} ${dim('· full access · ' + S.meta.cwd)}`);
   console.log(`  ${dim('in:')} ${S.meta.members.map(tag).join(dim(', '))} ${dim('· lead: ' + S.meta.lead + ' · @name, @all, /deep, /debate, /help')}`);
+  autoLead('start'); rateUnknown();                          // strongest rated model leads; unknown models get rated
   if (HOME_NOTE && !RESUME && !S.events.length) console.log(dim('  you started in your home folder, so the AIs work in jam-projects instead (jam --cwd <dir> to choose)'));
   if (RESUME || S.events.length) {
     console.log(dim(`  resumed ${S.id} · ${S.events.length} events`));
