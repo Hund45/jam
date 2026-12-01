@@ -103,7 +103,7 @@ puts the shader in every tab, so `jam` glows wherever you start it, at the cost 
 | Kind | Looks |
 |---|---|
 | Visualizers | `eq` (LED meter) · `neon` (sound wave) · `ring` (circular) |
-| Scenes | `bloom` · `ripple` · `matrix` · `warp` · `grid` · `cubes` |
+| Scenes | `bloom` · `ripple` · `matrix` · `warp` · `grid` · `cubes` · `alien` ("Alien skin" by mrange, CC0) |
 | Text effects | `wave` · `bounce` · `jelly` · `glitch` · `acid` · `shrooms` · `dmt` · `ayahuasca` · `mescaline` |
 
 The audio is split into kick, snare, hi-hat and bass line, so different parts of a look react to different parts

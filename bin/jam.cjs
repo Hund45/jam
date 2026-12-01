@@ -45,7 +45,7 @@ const history = [];
 let audioStop = null;
 let audioDevice = prefs.get().vibeDevice || DEFAULT_DEVICE;   // /vibe device <name> is remembered
 const deviceLabel = d => d === 'loopback' ? 'speakers' : d;
-const PRESETS = [null, null, 'bloom', 'ripple', null, 'matrix', null, null, 'warp', null, 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring'];   // glow looks; index = shader preset id (null = removed look, ids stay stable)
+const PRESETS = [null, null, 'bloom', 'ripple', null, 'matrix', null, null, 'warp', null, 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring', 'alien'];   // glow looks; index = shader preset id (null = removed look, ids stay stable)
 status.preset = PRESETS.indexOf(prefs.get().vibePreset); if (status.preset < 0) status.preset = 2;   // unknown/removed look: bloom
 ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
 let S; // Session
@@ -248,7 +248,7 @@ In the conversation:
   /brief                  show the brief · /tokens token use per AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to what your speakers play · /vibe device <input> picks an input (remembered; "speakers" resets)
-  /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring   pick the glow's look · /vibe next cycles (saved)
+  /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring|alien   pick the glow's look · /vibe next cycles (saved)
   esc                     stop the AIs that are working`;
 }
 

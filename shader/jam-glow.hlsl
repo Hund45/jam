@@ -124,6 +124,29 @@ float3 cellBg(float2 uv, float top, float rowH, float cwT, float2 px, float3 bgc
 // change the terminal background or force full-window repaints.
 #define BASE float3(12.0 / 255.0, 12.0 / 255.0, 12.0 / 255.0)   // Campbell #0C0C0C
 
+// ---- alien (preset 24): "Alien skin" by mrange (Shadertoy wtBcRW, CC0 / public domain), a warped-FBM height field
+// lit by two lights (https://iquilezles.org/articles/warp). Ported with 6 instead of 8 base octaves and a 3-tap normal.
+float2 akRot(float2 p, float a) { float c = cos(a), s = sin(a); return float2(c * p.x + s * p.y, -s * p.x + c * p.y); }
+float akHash(float2 co) { return frac(sin(dot(co, float2(12.9898, 58.233))) * 13758.5453); }
+float akOnoise(float2 x) { x *= 0.5; float a = sin(x.x), b = sin(x.y); return lerp(a, b, 0.5 + 0.5 * sin(6.2831853 * tanh(a * b + a + b))); }
+float akVnoise(float2 x) {
+  float2 i = floor(x), w = frac(x), u = w * w * w * (w * (w * 6.0 - 15.0) + 10.0);
+  float a = akHash(i), b = akHash(i + float2(1, 0)), c = akHash(i + float2(0, 1)), d = akHash(i + float2(1, 1));
+  return a + (b - a) * u.x + (c - a) * u.y + (d - c + a - b) * u.x * u.y;
+}
+float akFbm(float2 p, int mx) {
+  float2 op = p; float h = 0.0, d = 0.0, a = 1.0;
+  [loop] for (int i = 0; i < mx; i++) { h += a * akOnoise(p); d += a; a *= 0.45; p = akRot((p - float2(1.23, 1.5)) * 2.03, 1.2); }
+  return lerp(h / d, -0.5 * h / d, pow(saturate(akVnoise(0.9 * op)), 0.25));
+}
+float akHeight(float2 p, float t, float wob) {
+  float a = 0.005 * t;
+  p += 5.0 * float2(cos(a), sin(sqrt(0.5) * a)); p = p * 2.0 + 13.0;
+  float2 v = akRot(float2(akFbm(p, 6), akFbm(p + 0.7, 6)), 1.0 + t * 0.1 + wob);
+  float2 vv = akRot(float2(akFbm(p + 3.7 * v, 3), akFbm(p - 2.7 * v.yx + 0.7, 3)), -1.0 + t * 0.2315 - 0.6 * wob);
+  return 0.4 * tanh(3.0 * akFbm(p + 1.4 * vv, 3)) / 3.0;
+}
+
 float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   float4 col = shaderTexture.Sample(samplerState, tex);
   float2 px = 1.0 / Resolution;
@@ -737,6 +760,21 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       if (t > 24.0) break;
     }
     glow = wpal(t * 0.03 + Time * 0.02) * (acc * 0.03 + edge * 0.5);
+  }
+  if (preset == 24.0) {
+    // alien: a slowly flowing alien skin, lit by a cold key light and a warm rim light. The bass makes the folds
+    // churn, a kick flashes the highlights, and each band tints the highlights above it (its colour across the screen).
+    float2 aq = float2(tex.x, 1.0 - tex.y), ap = (2.0 * aq - 1.0) * float2(aspect, 1.0);
+    float wob = 0.5 * bass, e = 2.0 / Resolution.y;
+    float hh = akHeight(ap, Time, wob), hx = akHeight(ap + float2(e, 0.0), Time, wob), hz = akHeight(ap + float2(0.0, e), Time, wob);
+    float3 n = normalize(float3(hh - hx, -e, hh - hz)), sp = float3(ap.x, hh, ap.y);
+    float d1 = max(dot(normalize(float3(0.8, -0.75, 0.8) - sp), n), 0.0), d2 = max(dot(normalize(float3(0.0, -1.5, -1.0) - sp), n), 0.0);
+    float3 c1 = lerp(float3(0.6, 0.8, 1.0), palette(tex.x + drift), saturate(lvl * 0.9)), c2 = sqrt(float3(1.0, 0.8, 0.6));
+    float3 sk = c1 * pow(d1, 16.0) * (1.0 + 0.9 * kick) + 0.1 * c1 * pow(d1, 4.0) + 0.15 * c2 * pow(d2, 8.0) + 0.015 * c2 * pow(d2, 2.0);
+    sk = lerp(0.05 * c1, saturate(sk), 1.0 - (1.0 - 0.5 * d1) * exp(-2.0 * smoothstep(-0.1, 0.05, hh)));
+    sk = pow(saturate(sk), 0.75); sk = sk * 0.6 + 0.4 * sk * sk * (3.0 - 2.0 * sk);
+    sk = lerp(sk, dot(sk, 0.33), -0.4);
+    glow = max(sk, 0.0) * (0.5 + 0.5 * pow(max(19.0 * aq.x * aq.y * (1.0 - aq.x) * (1.0 - aq.y), 0.0), 0.7));
   }
   if (preset == 21.0) {
     // eq: a glowing LED spectrum meter across the whole screen. 32 bars of 24 rounded LEDs, green at the bottom
