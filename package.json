@@ -2,7 +2,7 @@
   "name": "jam-local",
   "version": "0.1.0",
   "private": true,
-  "description": "One terminal, one conversation, several AI CLIs (read-only v1)",
+  "description": "One terminal conversation with several AI CLIs (Claude Code, Codex, Gemini) that split work, see each other live and hand off",
   "bin": {
     "jam": "bin/jam.cjs"
   },

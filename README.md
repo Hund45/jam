@@ -2,7 +2,9 @@
 
 **One terminal, one conversation, several AIs.** jam puts the AI command-line tools you already use (Claude Code,
 Codex, Gemini) into a single shared chat. They read each other's answers, you talk to one, some or all of them, and
-each keeps its own full powers: tools, MCP servers, instructions and memory.
+each keeps its own full powers: tools, MCP servers, instructions and memory. On real work they split the tasks on a
+shared board, see each other's progress live, flag problems in each other's work mid-task and pick up where another
+AI finished (see [Working together](#working-together)).
 
 Optional extra: **audio-reactive visuals** behind the chat in Windows Terminal (`/vibe`).
 
