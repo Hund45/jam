@@ -8,6 +8,7 @@ const { glowActive } = require('../lib/glow.cjs');
 const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin } = require('../lib/adapters.cjs');
 const { Session, prefs } = require('../lib/store.cjs');
 const live = require('../lib/live.cjs');
+const actlog = require('../lib/actlog.cjs');
 const models = require('../lib/models.cjs');
 const { freshReason, agreedPrompt, parseAgreed, addAgreed } = live;
 const ui = require('../lib/ui.cjs');
@@ -46,9 +47,10 @@ let audioDevice = prefs.get().vibeDevice || DEFAULT_DEVICE;   // /vibe device <n
 const deviceLabel = d => d === 'loopback' ? 'speakers' : d;
 const PRESETS = [null, null, 'bloom', 'ripple', null, 'matrix', null, null, 'warp', null, 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring'];   // glow looks; index = shader preset id (null = removed look, ids stay stable)
 status.preset = PRESETS.indexOf(prefs.get().vibePreset); if (status.preset < 0) status.preset = 2;   // unknown/removed look: bloom
-ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/quit': [] });
+ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
 let S; // Session
 const meta = ai => AIS[ai];
+const actLog = (ai, entry) => { if (S && S.dir) actlog.writer(S.dir)(ai, entry); };   // /log pane feed
 // jam's coordination lines (lead, ratings, chains, resets): dim, AI names in their own colour, status words coloured.
 const jl = s => ui.tint(s, Object.fromEntries(Object.entries(AIS).map(([k, v]) => [k, v.color])));
 const tag = ai => rgb(meta(ai).color, meta(ai).label);
@@ -242,6 +244,7 @@ In the conversation:
   /in gemini  /out claude  /only codex  /lead codex  /who
   /decide <text>          record a decision (goes into brief.md, every AI sees it)
   /propose                lead AI suggests decisions; you pick which to accept
+  /log                    live feed of every command, tool call and result in a pane on the right (again: close)
   /brief                  show the brief · /tokens token use per AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to what your speakers play · /vibe device <input> picks an input (remembered; "speakers" resets)
@@ -366,8 +369,10 @@ async function runJob(j, { hold = false, handles }) {
   // Issue hook (lib/issuehook.cjs, Claude only): it reads live.md from the offset at turn start.
   const liveF = live.liveFile(S.dir), liveAt = live.readFrom(liveF, Infinity).size;
   if (logLive) try { fs.writeFileSync(liveF + '.' + j.ai + '.seen', String(liveAt)); } catch {}
+  const t0 = Date.now(), rawSt = {};
+  actLog(j.ai, { k: 'start', text: j.task ? String(j.task).replace(/\s+/g, ' ').slice(0, 200) : (j.effort ? `effort ${j.effort}` : '') });
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images,
-    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai }, onEvent: ev => {
+    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai }, onRaw: e => { for (const x of actlog.describe(j.ai, e, rawSt)) actLog(j.ai, x); }, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
       const t = ev.text.trim();
@@ -403,6 +408,7 @@ async function runJob(j, { hold = false, handles }) {
   if (handles.delete) handles.delete(h);
   noteModel(j.ai, r);
   addTokens(j.ai, r.usage);
+  actLog(j.ai, { k: 'end', ms: Date.now() - t0, ok: r.ok, cancelled: !!r.cancelled, usage: r.usage, calls: turnCalls[j.ai] || 0 });
   // Issues from here on go into its next prompt. Claude's hook already delivered what it read mid-turn (its mark),
   // so only later lines are repeated; the others get everything written since their turn started.
   if (j.live !== false) {
@@ -820,6 +826,7 @@ async function handle(line) {
     switch (cmd) {
       case '/quit': case '/exit': case '/q': return false;
       case '/help': console.log(HELP()); return true;
+      case '/log': console.log(dim('  ' + actlog.toggle(S.dir, { colors: Object.fromEntries([...Object.entries(AIS).map(([k, v]) => [k, v.color]), ['user', (prefs.get().colors || {}).user || [170, 150, 255]]]) }))); return true;
       case '/vibe': {
         let args = arg;
         let mode = '';
@@ -910,6 +917,7 @@ async function handle(line) {
       default: console.log(dim(`  unknown command ${cmd} · /help`)); return true;
     }
   }
+  actLog('user', { k: 'user', text: t.replace(/\s+/g, ' ').slice(0, 300) });
   // @mentions at the start pick the targets; otherwise everyone in this jam answers.
   const think = t.startsWith('!');                                // !message = full reasoning effort this turn
   const words = (think ? t.slice(1) : t).trim().split(/\s+/);
