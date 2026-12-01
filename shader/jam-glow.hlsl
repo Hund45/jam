@@ -126,7 +126,7 @@ float3 cellBg(float2 uv, float top, float rowH, float cwT, float2 px, float3 bgc
 
 // ---- alien (preset 24): "Alien skin" by mrange (Shadertoy wtBcRW, CC0 / public domain), a warped-FBM height field
 // lit by two lights (https://iquilezles.org/articles/warp). Ported with 5 instead of 8 base octaves (finer ones are
-// sub-pixel and only sparkle), a 3-tap normal and highlights that soften where the surface changes faster than a pixel.
+// sub-pixel and only sparkle), a 3-tap normal over 3 px and slightly wider highlights.
 float2 akRot(float2 p, float a) { float c = cos(a), s = sin(a); return float2(c * p.x + s * p.y, -s * p.x + c * p.y); }
 float akHash(float2 co) { return frac(sin(dot(co, float2(12.9898, 58.233))) * 13758.5453); }
 float akOnoise(float2 x) { x *= 0.5; float a = sin(x.x), b = sin(x.y); return lerp(a, b, 0.5 + 0.5 * sin(6.2831853 * tanh(a * b + a + b))); }
@@ -768,13 +768,13 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     // Time only, no audio on purpose: new looks run plain first (a bass-driven warp made it twitch).
     float2 aq = float2(tex.x, 1.0 - tex.y), ap = (2.0 * aq - 1.0) * float2(aspect, 1.0);
     ap *= 1.0 + 0.035 * sin(Time * 0.35);                                        // breathing
-    float wob = 0.0, e = 2.0 / Resolution.y;
+    float wob = 0.0, e = 3.0 / Resolution.y;
     float hh = akHeight(ap, Time, wob), hx = akHeight(ap + float2(e, 0.0), Time, wob), hz = akHeight(ap + float2(0.0, e), Time, wob);
     float3 n = normalize(float3(hh - hx, -e, hh - hz)), sp = float3(ap.x, hh, ap.y);
     float d1 = max(dot(normalize(float3(0.8, -0.75, 0.8) - sp), n), 0.0), d2 = max(dot(normalize(float3(0.0, -1.5, -1.0) - sp), n), 0.0);
-    // Anti-aliasing: where the normal turns a lot from one pixel to the next, sharp highlights would flicker pixel by
-    // pixel (and the sheen would turn into colour noise), so the highlights widen and the sheen calms down there.
-    float nv = saturate(length(fwidth(n)) * 5.0), k1 = lerp(16.0, 4.0, nv), k2 = lerp(8.0, 3.0, nv);
+    // Anti-aliasing without fwidth (it works on 2x2 pixel blocks and showed as blocky pixels): the normal is taken
+    // over 3 px, which smooths away bumps smaller than that, and the highlights are a little wider than the original's.
+    const float k1 = 10.0, k2 = 6.0, nv = 0.0;
     float3 c1 = float3(0.6, 0.8, 1.0), c2 = sqrt(float3(1.0, 0.8, 0.6));
     float3 sk = c1 * pow(d1, k1) * lerp(1.0, 0.5, nv) + 0.1 * c1 * pow(d1, 4.0) + 0.15 * c2 * pow(d2, k2) + 0.015 * c2 * pow(d2, 2.0);
     float fres = pow(saturate(1.0 - abs(n.y)), 1.5) * (1.0 - 0.7 * nv);                              // 0 on flat skin, 1 on steep folds
