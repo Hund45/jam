@@ -206,7 +206,7 @@ function markerLine(kind = 'on') {
 
 // The short status lines ("Checking X.") each AI wrote during its turn: shown live in the footer; the answer then
 // shows only "▸ N steps" (the full list only when the AI fails, to show how far it got).
-const turnSays = {};
+const turnSays = {}, turnCalls = {};
 const sayBlock = (ai, says) => says.map(s => `   ${rgb(meta(ai).color, '▸')} ${dim(s)}`).join('\n');
 
 function printAnswer(ai, text, label) {
@@ -214,9 +214,12 @@ function printAnswer(ai, text, label) {
   const u = lastUsage[ai];
   const tok = u ? ` · ${fmtK(real(u))} tokens (${fmtK(Math.max(0, u.in - u.cached))} new in · ${fmtK(u.out)} out)` : '';
   status.log(` ${rgb(meta(ai).color, '●')} ${bold(tag(ai))}  ${dim(modelOf(ai) + (label ? ' · ' + label : '') + tok)}`);
-  const n = turnSays[ai]?.length || 0;   // the steps were shown live; the answer itself sums them up
-  if (n) status.log(`   ${rgb(meta(ai).color, '▸')} ${dim(n === 1 ? '1 step' : n + ' steps')}`);
-  delete turnSays[ai];
+  // The steps were shown live; the answer only counts them: status lines written and tool calls made (an AI that
+  // batches 20 reads behind one status line shows "1 update · 20 calls", not "1 step").
+  const n = turnSays[ai]?.length || 0, c = turnCalls[ai] || 0;
+  const plural = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  if (n || c) status.log(`   ${rgb(meta(ai).color, '▸')} ${dim([n && plural(n, 'update'), c && plural(c, 'call')].filter(Boolean).join(' · '))}`);
+  delete turnSays[ai]; delete turnCalls[ai];
   status.log('');
   const m = markerLine();
   const body = ui.render(text.trim());
@@ -229,6 +232,7 @@ async function runJob(j, { hold = false, handles }) {
   const bar = rgb(meta(j.ai).color, '│');
   let lastAt = Date.now(), lastLine = 'started';
   const says = turnSays[j.ai] = [];
+  turnCalls[j.ai] = 0;
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
@@ -246,6 +250,7 @@ async function runJob(j, { hold = false, handles }) {
       return;
     }
     lastLine = ev.text;
+    turnCalls[j.ai]++;
     watchWrite(j.ai, ev.text);
     if (!status.activity(j.ai, ev.text)) status.log(`  ${bar} ${dim(j.ai.padEnd(7) + ev.text)}`);   // tool steps: footer only
   } });
