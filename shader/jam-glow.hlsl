@@ -783,7 +783,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     sk += float3(0.15, 1.0, 0.65) * vein * (0.12 + 0.55 * pulse * pulse * pulse);
     sk = pow(saturate(sk), 0.75); sk = sk * 0.6 + 0.4 * sk * sk * (3.0 - 2.0 * sk);
     sk = lerp(sk, dot(sk, 0.33), -0.4);
-    glow = max(sk, 0.0) * (0.5 + 0.5 * pow(max(19.0 * aq.x * aq.y * (1.0 - aq.x) * (1.0 - aq.y), 0.0), 0.7));
+    glow = 1.45 * max(sk, 0.0) * (0.5 + 0.5 * pow(max(19.0 * aq.x * aq.y * (1.0 - aq.x) * (1.0 - aq.y), 0.0), 0.7));
   }
   if (preset == 21.0) {
     // eq: a glowing LED spectrum meter across the whole screen. 32 bars of 24 rounded LEDs, green at the bottom
