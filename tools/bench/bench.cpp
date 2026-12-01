@@ -43,8 +43,8 @@ int main(int argc, char** argv) {
   D3D11_VIEWPORT vp = { 0, 0, (float)W, (float)H, 0, 1 };
   D3D11_QUERY_DESC qd = { D3D11_QUERY_TIMESTAMP, 0 }, qdj = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
   ID3D11Query *q0, *q1, *qj; dev->CreateQuery(&qd, &q0); dev->CreateQuery(&qd, &q1); dev->CreateQuery(&qdj, &qj);
-  const char* names[] = { "calm","aurora","bloom","ripple","crt","matrix","tunnel","plasma","warp","fractal","shrooms","grid","dmt","acid","cubes","ayahuasca","wave","bounce","jelly","mescaline","glitch","eq","neon","ring","alien","plasma" };
-  int ids[] = { 0, 2, 3, 5, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25 };
+  const char* names[] = { "calm","aurora","bloom","ripple","crt","matrix","tunnel","plasma","warp","fractal","shrooms","grid","dmt","acid","cubes","ayahuasca","wave","bounce","jelly","mescaline","glitch","eq","neon","ring","alien","plasma","plasmalab" };
+  int ids[] = { 0, 2, 3, 5, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26 };
   wchar_t wpath[1024]; mbstowcs(wpath, path, 1024);
   printf("%dx%d, %d frames per look; target 144 fps = 6.94 ms\n", W, H, N);
   for (int id : ids) {

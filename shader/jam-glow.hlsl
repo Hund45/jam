@@ -804,6 +804,16 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     glow = plasmaGlobe(tex, aspect, Time);
 #endif
   }
+  if (preset == 26.0) {
+    // plasmalab: colour experiments on the plasma globe (plasma stays the reference). /vibe plasmalab <n> writes
+    // LAB_VARIANT into the live shader: 1 gas colours, 2 per-tentacle tint, 3 heat.
+#ifdef JAM_LOOK_PLASMA
+#ifndef LAB_VARIANT
+#define LAB_VARIANT 1
+#endif
+    glow = plasmaGlobeV(tex, aspect, Time, LAB_VARIANT);
+#endif
+  }
   if (preset == 21.0) {
     // eq: a glowing LED spectrum meter across the whole screen. 32 bars of 24 rounded LEDs, green at the bottom
     // through yellow to red at the top. A lit LED has a hot, whitish centre and a soft glow that spills into the

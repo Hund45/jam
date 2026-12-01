@@ -45,9 +45,9 @@ const history = [];
 let audioStop = null;
 let audioDevice = prefs.get().vibeDevice || DEFAULT_DEVICE;   // /vibe device <name> is remembered
 const deviceLabel = d => d === 'loopback' ? 'speakers' : d;
-const PRESETS = [null, null, 'bloom', 'ripple', null, 'matrix', null, null, 'warp', null, 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring', 'alien', 'plasma'];   // glow looks; index = shader preset id (null = removed look, ids stay stable)
+const PRESETS = [null, null, 'bloom', 'ripple', null, 'matrix', null, null, 'warp', null, 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring', 'alien', 'plasma', 'plasmalab'];   // glow looks; index = shader preset id (null = removed look, ids stay stable)
 status.preset = PRESETS.indexOf(prefs.get().vibePreset); if (status.preset < 0) status.preset = 2;   // unknown/removed look: bloom
-ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
+ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
 let S; // Session
 const meta = ai => AIS[ai];
 const actLog = (ai, entry) => { if (S && S.dir) actlog.writer(S.dir)(ai, entry); };   // /log pane feed
@@ -248,7 +248,7 @@ In the conversation:
   /brief                  show the brief · /tokens token use per AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to what your speakers play · /vibe device <input> picks an input (remembered; "speakers" resets)
-  /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring|alien|plasma   pick the glow's look · /vibe next cycles (saved)
+  /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring|alien|plasma|plasmalab [1-3]   pick the glow's look · /vibe next cycles (saved)
   esc                     stop the AIs that are working`;
 }
 
@@ -834,9 +834,17 @@ async function handle(line) {
         if (PRESETS.includes(first) || first === 'next') {          // /vibe bloom · /vibe next: switch the glow's look
           if (first === 'next') { do status.preset = (status.preset + 1) % PRESETS.length; while (!PRESETS[status.preset]); } else status.preset = PRESETS.indexOf(first);
           prefs.set({ vibePreset: PRESETS[status.preset] });
+          // plasmalab <n>: which colour experiment (1 gas colours, 2 per-tentacle tint, 3 heat); remembered
+          let lab = '';
+          if (first === 'plasmalab') {
+            const n = /^\S+\s+([1-3])\b/.exec(args);
+            if (n) { args = args.replace(/^(\S+)\s+[1-3]\b/, '$1'); prefs.set({ vibeLab: +n[1] }); }
+            const v = prefs.get().vibeLab || 1;
+            lab = ` ${v} (${['', 'gas colours', 'per-tentacle tint', 'heat'][v]})`;
+          }
           // the live shader carries only this preset (fast to compile in every new tab): swap it in
-          if (glowActive()) try { require('../lib/glow.cjs').reloadGlow(status.preset); } catch {}
-          status.log(dim(`  vibe preset: ${PRESETS[status.preset]}${glowActive() ? '' : ' (shows in the jam tab with the shader)'}`));
+          if (glowActive()) try { require('../lib/glow.cjs').reloadGlow(status.preset, prefs.get().vibeLab || 1); } catch {}
+          status.log(dim(`  vibe preset: ${PRESETS[status.preset]}${lab}${glowActive() ? '' : ' (shows in the jam tab with the shader)'}`));
           if (audioStop) { status.setVibeEnabled(true); return true; }   // already on: restart the tick (ripple runs at 60 Hz)
           args = args.slice(first.length).trim(); first = /^\S+/.exec(args)?.[0]?.toLowerCase() || ''; mode = 'on';
         }
