@@ -166,7 +166,4 @@ Windows 10/11, Node 18+, and at least one of the CLIs above, logged in. The visu
 ## License
 
 [PolyForm Noncommercial 1.0.0](LICENSE): free for personal use, hobby projects, study, research,
-schools and charities. Commercial use (including by companies building it into their own products)
-needs a separate license: get in touch via [GitHub](https://github.com/Hund45). Provided as is, without warranty.
-
-Versions published before December 2026 were MIT-licensed; copies taken then keep those terms.
+schools and charities.
