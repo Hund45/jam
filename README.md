@@ -44,6 +44,31 @@ quota, write `@codex …` for a single AI, or narrow the jam with `/only codex`.
 **While the AIs work:** the input box stays at the bottom. Press Enter to queue a message, and use ↑/↓ for history.
 Multi-line paste works. Every answer shows the model and its token count.
 
+## Working together
+
+Each jam has a session folder (`~/.jam/sessions/<id>/`) with three shared files:
+
+- **`board.md`: who does what.** After a short `go`, the lead writes the split first, one line per task
+  (`- codex: <task> | files: … | doing`), and the others start once it is there. jam warns when an AI edits a file
+  the board gives to someone else.
+- **`live.md`: what is happening right now.** One line per step of every AI: start, status lines, files it starts
+  writing, and its `done:` line. On long tasks the AIs read it between steps and build on what the others finished.
+- **`brief.md`: what you decided** (`/decide`, `/propose`). Only you put things here.
+
+**Chains:** a board task that starts with `AFTER <ai>` waits for that AI. jam holds it back and starts it once the
+other AI is done (or its board line says `| done`), so nobody spends a turn just waiting.
+
+**Issues:** an AI that finds a real problem in another AI's finished work adds `HH:MM:SS codex issue → claude: …` to
+`live.md`. Claude gets it after its next tool call, mid-task, through a Claude Code hook; Codex and Gemini get it
+at the top of their next prompt.
+
+**Once-only actions** (commit, push, pull request, deploy, sending something) belong to the lead, even when your
+message goes to everyone. Change the lead with `/lead`.
+
+**Long jams:** Codex and Gemini start a fresh session after a turn with more than 60k new (uncached) input tokens,
+because resumed sessions get more expensive every turn. Before that, the lead puts what the jam agreed onto the
+board as `- agreed: …` lines, so the fresh session keeps it.
+
 ## Visuals: `/vibe`
 
 Inside a Windows Terminal tab with the **jam** profile (`jam --setup-glow` adds it; `jam --setup-glow --all-tabs`

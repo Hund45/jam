@@ -54,8 +54,9 @@ assert.ok(!L.read(dir)[0].startsWith('﻿'));
 // "Decided:" / "**Agreed:**" prefixes are dropped
 assert.deepStrictEqual(L.parseAgreed('- Decided: claude builds it\n- **Agreed:** BOM on live.md'), ['claude builds it', 'BOM on live.md']);
 // gemini keeps a higher uncached limit than codex
-assert.strictEqual(L.freshReason('gemini', { in: 365000, cached: 280000 }), null, '85k new: no reset');
-assert.ok(L.freshReason('codex', { in: 365000, cached: 250000 }));
+// 60k uncached for both (resumed sessions climbed 22k -> 101k per turn on 2026-12-01)
+assert.strictEqual(L.freshReason('codex', { in: 244000, cached: 196000 }), null, '48k new: keep');
+assert.strictEqual(L.freshReason('gemini', { in: 566000, cached: 502000 }).why, 'uncached', '64k new: reset');
 
 // board in prompts: every work line, only the last 10 agreed points, one header
 const many = ['# split', '- claude: a | files: x.cjs | doing', ...Array.from({ length: 5 }, (_, s) => [`## Agreed (recorded by an AI at a session reset, 1${s}:00:00)`, ...Array.from({ length: 4 }, (_, i) => `- agreed: point ${s}.${i}`)]).flat()].join('\n');
@@ -88,10 +89,34 @@ assert.deepStrictEqual([...W], [['gemini', ['claude']], ['codex', ['claude', 'ge
 assert.deepStrictEqual([...L.waits('- codex: once Gemini has finished, review | doing', ms)], [['codex', ['gemini']]]);
 assert.strictEqual(L.waits('- codex: review after the tests | doing', ms).size, 0, '"after" mid-line is not a chain');
 // what happened that day: codex ended waiting at t=4, claude done at 2, gemini at 8 -> codex starts again
-assert.deepStrictEqual(L.readyToResume(W, { claude: 2, codex: 4, gemini: 8 }), [{ ai: 'codex', deps: ['claude', 'gemini'] }]);
-assert.deepStrictEqual(L.readyToResume(W, { claude: 2, codex: 9, gemini: 8 }), [], 'it ended after its deps: it saw them');
-assert.deepStrictEqual(L.readyToResume(W, { claude: 2, codex: 4 }), [], 'gemini never ran: normal start, not a resume');
-assert.deepStrictEqual(L.readyToResume(W, { claude: 2, codex: 4, gemini: 8 }, a => a === 'codex'), [], 'busy AIs are left alone');
+const R = (o = {}) => ({ held: new Set(), starts: {}, ends: {}, boardDone: new Set(), ...o });
+// held at launch: codex waits on claude and gemini; starts once both finished (in this round or done on the board)
+assert.deepStrictEqual(L.heldAtLaunch(W, ['gemini', 'codex'], new Set()), ['gemini', 'codex']);
+assert.deepStrictEqual(L.heldAtLaunch(W, ['gemini', 'codex'], new Set(['claude'])), ['codex'], 'claude done on the board: gemini starts now');
+assert.deepStrictEqual(L.readyToResume(W, R({ held: new Set(['codex']), ends: { gemini: 8 } })), [], 'claude not finished yet');
+assert.deepStrictEqual(L.readyToResume(W, R({ held: new Set(['codex']), ends: { gemini: 8 }, boardDone: new Set(['claude']) })), [{ ai: 'codex', deps: ['claude', 'gemini'] }], 'done in an earlier round counts');
+// backup for an AI that ran anyway and ended waiting: compare with when its turn STARTED (the race from that day)
+assert.deepStrictEqual(L.readyToResume(W, R({ starts: { codex: 3 }, ends: { claude: 2, codex: 9, gemini: 8 } })), [{ ai: 'codex', deps: ['claude', 'gemini'] }], 'gemini ended at 8, during codex turn 3..9');
+assert.deepStrictEqual(L.readyToResume(W, R({ starts: { codex: 9 }, ends: { claude: 2, codex: 10, gemini: 8 } })), [], 'started after its deps: it saw them');
+assert.deepStrictEqual(L.readyToResume(W, R({ starts: { codex: 3 }, ends: { claude: 2, codex: 9, gemini: 8 } }), a => a === 'codex'), [], 'busy AIs are left alone');
+assert.deepStrictEqual([...L.doneOnBoard(chain, ms)], ['claude', 'codex']);
+
+// issues: lines for me (or all) from others; the hook reads only what is new
+const live2 = [
+  '﻿12:00:01 codex issue → claude: readyToResume ignores held AIs [lib/live.cjs]',
+  '12:00:02 gemini issue -> all: npm test fails on node 18',
+  '12:00:03 claude issue → codex: wrong file',
+  '12:00:04 codex working: issue → claude in a status line does not count',
+  '12:00:05 gemini done: fixed the issue → claude thing',
+].join('\n');
+assert.deepStrictEqual(L.issuesFor(live2, 'claude'), ['12:00:01 codex issue → claude: readyToResume ignores held AIs [lib/live.cjs]', '12:00:02 gemini issue -> all: npm test fails on node 18']);
+assert.deepStrictEqual(L.issuesFor(live2, 'gemini'), []);
+const lf = path.join(dir, 'live2.md'); fs.writeFileSync(lf, 'a\n');
+assert.deepStrictEqual(L.readFrom(lf, 0), { text: 'a\n', size: 2 });
+fs.appendFileSync(lf, 'b\n'); assert.deepStrictEqual(L.readFrom(lf, 2), { text: 'b\n', size: 4 });
+assert.deepStrictEqual(L.readFrom(lf, 4), { text: '', size: 4 });
+assert.strictEqual(L.readFrom(path.join(dir, 'nope'), 7).size, 7);
+assert.ok(L.leadOnlyLine('codex', 'claude').includes('unless the user or the board names you'));
 
 // once-only actions belong to the lead
 assert.ok(L.leadOnlyLine('claude', 'claude').includes('You are the lead'));

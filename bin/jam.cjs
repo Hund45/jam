@@ -199,7 +199,7 @@ Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conv
 Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.
 If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.
 While you work with tools, keep the user posted like in your own CLI: before each step write one short plain line of text, e.g. "Checking whether the repo is in sync." or "Found it: the label ignores members; fixing that next." The user sees these live; the final reply still sums it up.
-Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to. Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
@@ -214,14 +214,20 @@ function fmt(e) {
 }
 const convo = evs => evs.map(fmt).filter(Boolean).join('\n\n');
 
+// Issue lines for this AI written since its last turn (the hook only reaches Claude, and only mid-turn).
+function issueBlock(ai) {
+  const { text } = live.readFrom(live.liveFile(S.dir), S.provider(ai).liveSeen || 0);
+  const lines = live.issuesFor(text, ai);
+  return lines.length ? `--- issues raised for you in the live notes ---\n${lines.join('\n')}\n` : '';
+}
 function packetFor(ai, mode) {
   const p = S.provider(ai);
   const rel = S.events.filter(e => e.seq > p.lastSeq && !(e.kind === 'reply' && e.ai === ai) && fmt(e));
   if (!p.sessionId) {
     const recent = S.events.filter(e => fmt(e)).slice(-15);          // fresh session: brief + the last 15 messages
-    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n${boardBlock()}--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
+    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n${boardBlock()}${issueBlock(ai)}--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
   }
-  return `${framing(ai, mode)}\n${boardBlock()}--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
+  return `${framing(ai, mode)}\n${boardBlock()}${issueBlock(ai)}--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
 }
 
 // Spacer lines carry an invisible marker for the glow shader while /vibe glows: scrolled back, the shader still
@@ -275,7 +281,11 @@ async function runJob(j, { hold = false, handles }) {
   const logLive = j.live !== false && S.meta.members.length > 1, written = new Set();
   const note = (state, summary, files) => { if (logLive) live.append(S.dir, { ai: j.ai, state, summary, files }); };
   note('working', j.task ? `started on: ${j.task}` : 'started a turn');
-  const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images, onEvent: ev => {
+  // Issue hook (lib/issuehook.cjs, Claude only): it reads live.md from the offset at turn start.
+  const liveF = live.liveFile(S.dir), liveAt = live.readFrom(liveF, Infinity).size;
+  if (logLive) try { fs.writeFileSync(liveF + '.' + j.ai + '.seen', String(liveAt)); } catch {}
+  const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images,
+    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai }, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
       const t = ev.text.trim();
@@ -311,6 +321,13 @@ async function runJob(j, { hold = false, handles }) {
   if (handles.delete) handles.delete(h);
   noteModel(j.ai, r);
   addTokens(j.ai, r.usage);
+  // Issues from here on go into its next prompt. Claude's hook already delivered what it read mid-turn (its mark),
+  // so only later lines are repeated; the others get everything written since their turn started.
+  if (j.live !== false) {
+    let seen = liveAt;
+    if (j.ai === 'claude') try { seen = Math.max(liveAt, Number(fs.readFileSync(liveF + '.claude.seen', 'utf8')) || 0); } catch {}
+    S.provider(j.ai).liveSeen = seen;
+  }
   const lines = String(r.text || '').split('\n').map(l => l.replace(/^[#>*\s-]+/, '').replace(/\*\*/g, '').trim());
   const gist = (lines.map(l => /^done:\s*(.+)$/i.exec(l)).filter(Boolean).pop() || [])[1] || lines.find(Boolean);   // its own "done:" line, else the first line
   note(r.ok ? 'done' : r.cancelled ? 'stopped' : 'failed', r.ok ? gist || 'answered' : r.error || '', [...written]);
@@ -351,7 +368,7 @@ async function usable(ais) {
 // Reasoning effort per turn (agreed 2026-11-30, a one-session trial): Codex burns ~9x Claude's output on hidden
 // reasoning, also for "yep, we're back". Plain chat to Codex runs low; work words or a leading ! keep its configured
 // effort (medium); /deep, /debate, blind rounds and recaps never pass an override. The status line shows "low".
-const LOW_EFFORT = { codex: 'low' };
+const LOW_EFFORT = { codex: 'low', gemini: 'low' };   // agy --effort (2026-12-01: gemini out was ~4x claude's)
 const WORK = /\b(go|build|fix|implement|commit|push|do it|start|write|refactor|debug|test)\b/i;
 const effortFor = (ai, text, think) => (!think && LOW_EFFORT[ai] && !WORK.test(text)) ? LOW_EFFORT[ai] : undefined;
 
@@ -437,7 +454,7 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
     else runLane(ai);
   };
   if (mode === 'go') {
-    goRound = { ends: {} };
+    goRound = { starts: {}, ends: {}, held: new Set() };
     // Staggered go: the lead writes the split onto the board first; the others start once it is there (max 90 s),
     // so two AIs never both grab the same task again.
     const lead = targets.includes(S.meta.lead) ? S.meta.lead : targets[0];
@@ -447,7 +464,12 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
       status.log(dim(`    ${lead} writes the split onto the board first; ${rest.join(', ')} start${rest.length > 1 ? '' : 's'} as soon as it is there`));
       waitBoard(since, 90000).then(ok => {
         if (!ok) status.log(dim(`    no board update from ${lead} after 90 s; starting ${rest.join(', ')} anyway`));
-        for (const ai of rest) enqueue(ai, 'go-follow');
+        // AFTER tasks whose deps are not done yet are held, not started: no wasted "waiting" turn
+        const board = readBoard(), W = live.waits(board, S.meta.members);
+        const held = live.heldAtLaunch(W, rest, live.doneOnBoard(board, S.meta.members));
+        for (const ai of held) goRound.held.add(ai);
+        if (held.length) status.log(dim('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
+        for (const ai of rest) if (!held.includes(ai)) enqueue(ai, 'go-follow');
       });
     }
     return;
@@ -460,9 +482,11 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
 let goRound = null;
 function resumeWaiting() {
   if (!goRound || work?.stopped) return;
-  const ready = live.readyToResume(live.waits(readBoard(), S.meta.members), goRound.ends, a => lane(a).busy || lane(a).pending.length > 0);
+  const board = readBoard();
+  const ready = live.readyToResume(live.waits(board, S.meta.members), { ...goRound, boardDone: live.doneOnBoard(board, S.meta.members) },
+    a => lane(a).busy || lane(a).pending.length > 0);
   for (const { ai, deps } of ready) {
-    goRound.ends[ai] = Date.now();                                  // one start per finish, even if this turn fails
+    goRound.held.delete(ai); goRound.starts[ai] = Date.now();       // one start per finish, even if this turn fails
     const ev = S.add({ kind: 'resume', ai, deps });
     status.log(dim(`    ${deps.join(' and ')} finished; ${ai} picks up its task now`));
     lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
@@ -484,6 +508,8 @@ async function runLane(ai) {
         status.log(dim(`    ${ai} waits for the agreed points to reach the board`));
         await agreeing;
       }
+      const goTurn = goRound && mode.startsWith('go') ? goRound : null;   // chains: when this go turn started/ended
+      if (goTurn) goTurn.starts[ai] = Date.now();
       await runJob({
         ai, prompt: packetFor(ai, mode), task: last.text, sessionId: S.provider(ai).sessionId,
         effort: batch.every(b => effortFor(ai, b.text, b.think)) ? effortFor(ai, last.text, last.think) : undefined,
@@ -494,9 +520,9 @@ async function runLane(ai) {
           S.saveMeta();
           S.add({ kind: 'reply', ai, text: r.text, mode: 'quick', replyTo: last.ev.seq });
           printAnswer(ai, r.text);
-          if (goRound && mode.startsWith('go')) { goRound.ends[ai] = Date.now(); setImmediate(resumeWaiting); }
         },
       }, { handles: w.handles });
+      if (goTurn) { goTurn.ends[ai] = Date.now(); setImmediate(resumeWaiting); }   // failed turns too: nobody stays stuck
     }
   } finally {
     l.busy = false;
