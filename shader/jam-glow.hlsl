@@ -19,6 +19,9 @@ cbuffer PixelShaderSettings {
 
 #define TOL      (2.5 / 255.0)
 #define STRENGTH 0.40            // overall glow: calm by default
+#ifndef LAB_VARIANT
+#define LAB_VARIANT 1            // plasmalab / alienlab experiment; jam writes the chosen one into the live copy
+#endif
 
 // G = 3 + 16 * preset (0 calm, 1 aurora, 2 bloom, 3 ripple, 4 crt, 5 matrix, 6 tunnel, 7 plasma, 8 warp, 9 fractal, 10 shrooms, 11 grid, 12 dmt, 13 acid, 14 cubes, 15 ayahuasca; 16+ via the preset cell, B 252): jam's cells always have G & 15 == 3.
 bool isTag(float c) { uint g = (uint)round(c * 255.0); return (g & 15u) == 3u; }
@@ -765,9 +768,10 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     }
     glow = wpal(t * 0.03 + Time * 0.02) * (acc * 0.03 + edge * 0.5);
   }
-  if (preset == 24.0) {
+  if (preset == 24.0 || preset == 27.0) {
     // alien: a slowly flowing alien skin, lit by a cold key light and a warm rim light. No audio on purpose: new
     // looks first run exactly like their original (the bass-driven warp made it twitch); reactivity comes later.
+    // alienlab (27): the same skin and lights with a better material (below); alien (24) stays the reference.
     float2 aq = float2(tex.x, 1.0 - tex.y), ap = (2.0 * aq - 1.0) * float2(aspect, 1.0);
     float wob = 0.0, e = 2.0 / Resolution.y;
     float hh = akHeight(ap, Time, wob), hx = akHeight(ap + float2(e, 0.0), Time, wob), hz = akHeight(ap + float2(0.0, e), Time, wob);
@@ -776,6 +780,26 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float3 c1 = float3(0.6, 0.8, 1.0), c2 = sqrt(float3(1.0, 0.8, 0.6));
     float3 sk = c1 * pow(d1, 16.0) + 0.1 * c1 * pow(d1, 4.0) + 0.15 * c2 * pow(d2, 8.0) + 0.015 * c2 * pow(d2, 2.0);
     sk = lerp(0.05 * c1, saturate(sk), 1.0 - (1.0 - 0.5 * d1) * exp(-2.0 * smoothstep(-0.1, 0.05, hh)));
+    if (preset == 27.0) {
+      // The original lights the skin without a viewer, so its highlights are soft blobs that never look wet. Here:
+      // a viewer above the screen, crease shadow from the height (low = deep), then LAB_VARIANT 1 wet gloss,
+      // 2 light through the thin ridges, 3 both. Same lights, same colours.
+      float3 L1 = normalize(float3(0.8, -0.75, 0.8) - sp), L2 = normalize(float3(0.0, -1.5, -1.0) - sp);
+      float3 V = normalize(float3(0.0, -2.5, 0.0) - sp);
+      float nv = saturate(dot(n, V));
+      float cav = lerp(0.55, 1.0, smoothstep(-0.11, 0.06, hh));                  // the creases sit in shadow
+      sk *= cav;
+      if (LAB_VARIANT != 2) {                                                    // wet gloss: sharp, angle-dependent
+        float F = 0.04 + 0.96 * pow(1.0 - nv, 5.0);                              // Schlick: wetter at grazing angles
+        float s1 = pow(saturate(dot(n, normalize(L1 + V))), 40.0), s2 = pow(saturate(dot(n, normalize(L2 + V))), 20.0);
+        sk += (c1 * s1 * 0.9 + c2 * s2 * 0.35) * (0.3 + 0.7 * F) * cav;
+      }
+      if (LAB_VARIANT != 1) {                                                    // light through the skin
+        float thin = smoothstep(-0.02, 0.12, hh) * (1.0 - 0.5 * nv);             // ridge tops and fold edges
+        float wrap = saturate((dot(n, L2) + 0.7) / 1.7);                         // soft light that wraps round the ridge
+        sk += c2 * float3(1.0, 0.5, 0.35) * thin * wrap * 0.3;                   // the warm rim light, deepened by the flesh
+      }
+    }
     sk = pow(saturate(sk), 0.75); sk = sk * 0.6 + 0.4 * sk * sk * (3.0 - 2.0 * sk);
     sk = lerp(sk, dot(sk, 0.33), -0.4);
     glow = max(sk, 0.0) * (0.5 + 0.5 * pow(max(19.0 * aq.x * aq.y * (1.0 - aq.x) * (1.0 - aq.y), 0.0), 0.7));
