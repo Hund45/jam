@@ -125,8 +125,7 @@ float3 cellBg(float2 uv, float top, float rowH, float cwT, float2 px, float3 bgc
 #define BASE float3(12.0 / 255.0, 12.0 / 255.0, 12.0 / 255.0)   // Campbell #0C0C0C
 
 // ---- alien (preset 24): "Alien skin" by mrange (Shadertoy wtBcRW, CC0 / public domain), a warped-FBM height field
-// lit by two lights (https://iquilezles.org/articles/warp). Ported with 5 instead of 8 base octaves (finer ones are
-// sub-pixel and only sparkle), a 3-tap normal over 3 px and slightly wider highlights.
+// lit by two lights (https://iquilezles.org/articles/warp). Ported with 6 instead of 8 base octaves and a 3-tap normal.
 float2 akRot(float2 p, float a) { float c = cos(a), s = sin(a); return float2(c * p.x + s * p.y, -s * p.x + c * p.y); }
 float akHash(float2 co) { return frac(sin(dot(co, float2(12.9898, 58.233))) * 13758.5453); }
 float akOnoise(float2 x) { x *= 0.5; float a = sin(x.x), b = sin(x.y); return lerp(a, b, 0.5 + 0.5 * sin(6.2831853 * tanh(a * b + a + b))); }
@@ -143,7 +142,7 @@ float akFbm(float2 p, int mx) {
 float akHeight(float2 p, float t, float wob) {
   float a = 0.005 * t;
   p += 5.0 * float2(cos(a), sin(sqrt(0.5) * a)); p = p * 2.0 + 13.0;
-  float2 v = akRot(float2(akFbm(p, 5), akFbm(p + 0.7, 5)), 1.0 + t * 0.1 + wob);
+  float2 v = akRot(float2(akFbm(p, 6), akFbm(p + 0.7, 6)), 1.0 + t * 0.1 + wob);
   float2 vv = akRot(float2(akFbm(p + 3.7 * v, 3), akFbm(p - 2.7 * v.yx + 0.7, 3)), -1.0 + t * 0.2315 - 0.6 * wob);
   return 0.4 * tanh(3.0 * akFbm(p + 1.4 * vv, 3)) / 3.0;
 }
@@ -767,39 +766,19 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     glow = wpal(t * 0.03 + Time * 0.02) * (acc * 0.03 + edge * 0.5);
   }
   if (preset == 24.0) {
-    // alien: a slowly flowing, breathing alien skin with an oily rainbow sheen (the hue follows the surface angle and
-    // height, like a beetle shell) and bioluminescent veins in the creases, with slow pulses travelling through them.
-    // Time only, no audio on purpose: new looks run plain first (a bass-driven warp made it twitch).
+    // alien: a slowly flowing alien skin, lit by a cold key light and a warm rim light. No audio on purpose: new
+    // looks first run exactly like their original (the bass-driven warp made it twitch); reactivity comes later.
     float2 aq = float2(tex.x, 1.0 - tex.y), ap = (2.0 * aq - 1.0) * float2(aspect, 1.0);
-    ap *= 1.0 + 0.035 * sin(Time * 0.35);                                        // breathing
-    float wob = 0.0, e = 3.0 / Resolution.y;
+    float wob = 0.0, e = 2.0 / Resolution.y;
     float hh = akHeight(ap, Time, wob), hx = akHeight(ap + float2(e, 0.0), Time, wob), hz = akHeight(ap + float2(0.0, e), Time, wob);
     float3 n = normalize(float3(hh - hx, -e, hh - hz)), sp = float3(ap.x, hh, ap.y);
-    float g = length(float2(hx - hh, hz - hh)) / 3.0;                         // height change per pixel (for AA)
     float d1 = max(dot(normalize(float3(0.8, -0.75, 0.8) - sp), n), 0.0), d2 = max(dot(normalize(float3(0.0, -1.5, -1.0) - sp), n), 0.0);
-    // Anti-aliasing without fwidth (it works on 2x2 pixel blocks and showed as blocky pixels): the normal is taken
-    // over 3 px, which smooths away bumps smaller than that, and the highlights are a little wider than the original's.
-    const float k1 = 10.0, k2 = 6.0, nv = 0.0;
     float3 c1 = float3(0.6, 0.8, 1.0), c2 = sqrt(float3(1.0, 0.8, 0.6));
-    float3 sk = c1 * pow(d1, k1) * lerp(1.0, 0.5, nv) + 0.1 * c1 * pow(d1, 4.0) + 0.15 * c2 * pow(d2, k2) + 0.015 * c2 * pow(d2, 2.0);
-    float fres = pow(saturate(1.0 - abs(n.y)), 1.5) * (1.0 - 0.7 * nv);                              // 0 on flat skin, 1 on steep folds
-    float3 irid = hue(hh * 5.0 + fres * 1.3 + Time * 0.025);
-    sk *= lerp(1.0, 1.7 * irid, 0.75);                                            // the highlights shimmer in rainbow colours
-    sk += irid * fres * 0.18 * (0.4 + 0.6 * d1);                                   // a thin-film rim along the folds
-    sk = lerp(0.05 * c1, saturate(sk), 1.0 - (1.0 - 0.5 * d1) * exp(-2.0 * smoothstep(-0.1 - g, 0.05 + g, hh)));
-    // the deep creases. Anti-aliased by hand: g = how much the height changes per pixel (from the 3 px normal taps);
-    // on a steep fold the edge would cross the whole range inside one pixel and step, so it widens to ~1.5 px there.
-    float vw = max(0.0325, 1.5 * g);
-    float vein = 1.0 - smoothstep(-0.0625 - vw, -0.0625 + vw, hh);
-    float pulse = 0.5 + 0.5 * sin(Time * 0.9 - akVnoise(ap * 2.2 + 4.0) * 14.0);  // waves crawling along them
-    sk += float3(0.15, 1.0, 0.65) * vein * (0.12 + 0.55 * pulse * pulse * pulse);
+    float3 sk = c1 * pow(d1, 16.0) + 0.1 * c1 * pow(d1, 4.0) + 0.15 * c2 * pow(d2, 8.0) + 0.015 * c2 * pow(d2, 2.0);
+    sk = lerp(0.05 * c1, saturate(sk), 1.0 - (1.0 - 0.5 * d1) * exp(-2.0 * smoothstep(-0.1, 0.05, hh)));
     sk = pow(saturate(sk), 0.75); sk = sk * 0.6 + 0.4 * sk * sk * (3.0 - 2.0 * sk);
     sk = lerp(sk, dot(sk, 0.33), -0.4);
-    glow = 1.45 * max(sk, 0.0) * (0.5 + 0.5 * pow(max(19.0 * aq.x * aq.y * (1.0 - aq.x) * (1.0 - aq.y), 0.0), 0.7));
-    // Debanding: a dark, slow gradient shows each of the screen's 256 levels as a flat patch with a hard edge. Fine
-    // triangular noise of about one level (after STRENGTH scales it) breaks those steps into grain too fine to see.
-    float2 dp = pos.xy + frac(Time * 7.0) * 113.0;
-    glow += (hash(dp) + hash(dp + 37.1) - 1.0) * (1.6 / 255.0) / STRENGTH;
+    glow = max(sk, 0.0) * (0.5 + 0.5 * pow(max(19.0 * aq.x * aq.y * (1.0 - aq.x) * (1.0 - aq.y), 0.0), 0.7));
   }
   if (preset == 25.0) {
     // plasma: Plasma Globe by nimitz (CC BY-NC-SA 3.0), in its own file shader/looks/plasma.hlsl, which jam joins in
