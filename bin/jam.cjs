@@ -78,7 +78,9 @@ function addTokens(ai, u) {
 // A resumed Codex session re-sends its whole history (every file it read, every diff) on each turn, so a long jam
 // gets expensive fast (19k -> 81k input over 4 turns in a test). Once one turn passes FRESH_AFTER input tokens, the
 // next turn starts a fresh session; packetFor() then sends the brief + the recent conversation instead.
-const FRESH_AFTER = { codex: 200000 };   // 60k fired almost every turn (tool calls re-read context) -> no cache at all
+// codex: 60k fired almost every turn (tool calls re-read context) -> no cache at all. gemini (agy): a resumed
+// conversation averaged ~2M input tokens per turn in a long jam (161k of them uncached), so it resets much sooner.
+const FRESH_AFTER = { codex: 200000, gemini: 150000 };
 function maybeFresh(ai, u) {
   if (!u || !FRESH_AFTER[ai] || u.in < FRESH_AFTER[ai]) return;
   S.provider(ai).sessionId = null;
