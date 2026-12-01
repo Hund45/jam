@@ -797,6 +797,13 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float2 dp = pos.xy + frac(Time * 7.0) * 113.0;
     glow += (hash(dp) + hash(dp + 37.1) - 1.0) * (1.6 / 255.0) / STRENGTH;
   }
+  if (preset == 25.0) {
+    // plasma: Plasma Globe by nimitz (CC BY-NC-SA 3.0), in its own file shader/looks/plasma.hlsl, which jam joins in
+    // front of this one when /vibe loads the shader. Without it (this file loaded on its own) the look stays dark.
+#ifdef JAM_LOOK_PLASMA
+    glow = plasmaGlobe(tex, aspect, Time);
+#endif
+  }
   if (preset == 21.0) {
     // eq: a glowing LED spectrum meter across the whole screen. 32 bars of 24 rounded LEDs, green at the bottom
     // through yellow to red at the top. A lit LED has a hot, whitish centre and a soft glow that spills into the
