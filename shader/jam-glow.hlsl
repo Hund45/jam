@@ -762,15 +762,15 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     glow = wpal(t * 0.03 + Time * 0.02) * (acc * 0.03 + edge * 0.5);
   }
   if (preset == 24.0) {
-    // alien: a slowly flowing alien skin, lit by a cold key light and a warm rim light. The bass makes the folds
-    // churn, a kick flashes the highlights, and each band tints the highlights above it (its colour across the screen).
+    // alien: a slowly flowing alien skin, lit by a cold key light and a warm rim light. No audio on purpose: new
+    // looks first run exactly like their original (the bass-driven warp made it twitch); reactivity comes later.
     float2 aq = float2(tex.x, 1.0 - tex.y), ap = (2.0 * aq - 1.0) * float2(aspect, 1.0);
-    float wob = 0.5 * bass, e = 2.0 / Resolution.y;
+    float wob = 0.0, e = 2.0 / Resolution.y;
     float hh = akHeight(ap, Time, wob), hx = akHeight(ap + float2(e, 0.0), Time, wob), hz = akHeight(ap + float2(0.0, e), Time, wob);
     float3 n = normalize(float3(hh - hx, -e, hh - hz)), sp = float3(ap.x, hh, ap.y);
     float d1 = max(dot(normalize(float3(0.8, -0.75, 0.8) - sp), n), 0.0), d2 = max(dot(normalize(float3(0.0, -1.5, -1.0) - sp), n), 0.0);
-    float3 c1 = lerp(float3(0.6, 0.8, 1.0), palette(tex.x + drift), saturate(lvl * 0.9)), c2 = sqrt(float3(1.0, 0.8, 0.6));
-    float3 sk = c1 * pow(d1, 16.0) * (1.0 + 0.9 * kick) + 0.1 * c1 * pow(d1, 4.0) + 0.15 * c2 * pow(d2, 8.0) + 0.015 * c2 * pow(d2, 2.0);
+    float3 c1 = float3(0.6, 0.8, 1.0), c2 = sqrt(float3(1.0, 0.8, 0.6));
+    float3 sk = c1 * pow(d1, 16.0) + 0.1 * c1 * pow(d1, 4.0) + 0.15 * c2 * pow(d2, 8.0) + 0.015 * c2 * pow(d2, 2.0);
     sk = lerp(0.05 * c1, saturate(sk), 1.0 - (1.0 - 0.5 * d1) * exp(-2.0 * smoothstep(-0.1, 0.05, hh)));
     sk = pow(saturate(sk), 0.75); sk = sk * 0.6 + 0.4 * sk * sk * (3.0 - 2.0 * sk);
     sk = lerp(sk, dot(sk, 0.33), -0.4);
