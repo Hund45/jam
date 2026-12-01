@@ -788,6 +788,10 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     sk = pow(saturate(sk), 0.75); sk = sk * 0.6 + 0.4 * sk * sk * (3.0 - 2.0 * sk);
     sk = lerp(sk, dot(sk, 0.33), -0.4);
     glow = 1.45 * max(sk, 0.0) * (0.5 + 0.5 * pow(max(19.0 * aq.x * aq.y * (1.0 - aq.x) * (1.0 - aq.y), 0.0), 0.7));
+    // Debanding: a dark, slow gradient shows each of the screen's 256 levels as a flat patch with a hard edge. Fine
+    // triangular noise of about one level (after STRENGTH scales it) breaks those steps into grain too fine to see.
+    float2 dp = pos.xy + frac(Time * 7.0) * 113.0;
+    glow += (hash(dp) + hash(dp + 37.1) - 1.0) * (1.6 / 255.0) / STRENGTH;
   }
   if (preset == 21.0) {
     // eq: a glowing LED spectrum meter across the whole screen. 32 bars of 24 rounded LEDs, green at the bottom
