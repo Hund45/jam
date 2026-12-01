@@ -40,6 +40,20 @@ const log = [];
   assert.strictEqual(await run(['@all hi', '\x1b\r', 'there', '\r']), '@all hi\nthere'); log.push('shift+enter (ESC+CR) = new line');
   assert.strictEqual(await run(['a', '\n', 'b', '\r']), 'a\nb'); log.push('ctrl+enter (LF) = new line');
   assert.strictEqual(await run(['a\\', '\r', 'b', '\r']), 'a\nb'); log.push('backslash+enter = new line');
+  assert.strictEqual(await run(['a', '\x1b[13;2u', 'b', '\r']), 'a\nb'); log.push('kitty shift+enter = new line');
+  assert.strictEqual(await run(['a', '\x1b[27;2;13~', 'b', '\r']), 'a\nb'); log.push('xterm shift+enter = new line');
+  {
+    const seen = [];
+    ui.setNewlineKey('shift+enter', k => seen.push(k));
+    await run(['a', '\x1b\r', 'b', '\r']);
+    assert.deepStrictEqual(seen, [], 'same key: nothing to learn');
+    await run(['a', '\n', 'b', '\r']);
+    assert.deepStrictEqual(seen, ['ctrl+enter']); assert.strictEqual(ui.newlineKey(), 'ctrl+enter');
+    const at = written.length, p = ui.input({ labelFor, history: [] }); fakeIn.emit('data', '\r'); await p;
+    const drawn = written.slice(at);
+    assert.ok(drawn.includes('ctrl+enter new line') && !drawn.includes('shift+enter new line'), 'hint shows only the learned key');
+    ui.setNewlineKey('ctrl+enter', null); log.push('new-line key is learned and shown in the hint');
+  }
   assert.strictEqual(await run(['abc', '\x1b', 'x', '\r']), 'x'); log.push('esc alone still clears');
   const UP = '\x1b[A', DOWN = '\x1b[B', HIST = ['old prompt'];
   assert.strictEqual(await run(['line1', '\x1b\r', 'line2', UP, 'X', '\r'], HIST.slice()), 'line1X\nline2'); log.push('up moves into the line above, not history');

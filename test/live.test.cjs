@@ -104,6 +104,15 @@ assert.deepStrictEqual(L.readyToResume(W, R({ held: new Set(['codex']), ends: { 
 assert.deepStrictEqual(L.readyToResume(W, R({ held: new Set(['codex']), ends: { claude: 5, gemini: 8 }, finished: { gemini: 8 }, boardDone: new Set(['claude']) })).length, 1, 'its | done board line still releases');
 // released by claude's board line at 10 (finished counted as 9); claude's turn ends at 12, codex's at 15: no 2nd release
 assert.deepStrictEqual(L.readyToResume(new Map([['codex', ['claude']]]), R({ starts: { claude: 1, codex: 10 }, ends: { claude: 12, codex: 15 }, finished: { claude: 9 }, boardDone: new Set(['claude']) })), [], 'no double release');
+// edit warnings: a task waiting AFTER the editor is not a conflict; an open task of someone else is
+{
+  const ms3 = ['claude', 'codex', 'gemini'];
+  const bd = '- claude: wave | files: wave/wave.cjs | doing\n- codex: AFTER claude, add --speed | files: wave/wave.cjs | doing\n- gemini: tests | files: test/a.cjs | doing';
+  assert.strictEqual(L.conflictOwner(bd, ms3, 'claude', 'C:\\x\\wave\\wave.cjs'), null, 'codex waits after claude: no warning');
+  assert.strictEqual(L.conflictOwner(bd, ms3, 'claude', 'a.cjs'), 'gemini', 'someone else\'s open task');
+  assert.strictEqual(L.conflictOwner(bd, ms3, 'gemini', 'wave.cjs'), 'claude');
+  assert.strictEqual(L.conflictOwner(bd.replace('test/a.cjs | doing', 'test/a.cjs | done'), ms3, 'claude', 'a.cjs'), null, 'done frees the file');
+}
 assert.ok(L.finishedTurn({ ok: true, text: 'all good\ndone: built x (a.cjs)' }));
 assert.ok(L.finishedTurn({ ok: true, text: '**done:** built x' }), 'markdown bold');
 assert.ok(!L.finishedTurn({ ok: true, text: 'Now wiring the tests.' }), 'broke off mid-work');

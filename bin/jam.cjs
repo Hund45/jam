@@ -49,6 +49,8 @@ status.preset = PRESETS.indexOf(prefs.get().vibePreset); if (status.preset < 0) 
 ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/quit': [] });
 let S; // Session
 const meta = ai => AIS[ai];
+// jam's coordination lines (lead, ratings, chains, resets): dim, AI names in their own colour, status words coloured.
+const jl = s => ui.tint(s, Object.fromEntries(Object.entries(AIS).map(([k, v]) => [k, v.color])));
 const tag = ai => rgb(meta(ai).color, meta(ai).label);
 
 // Colours are the user's choice: /color codex #e8e8e8 (saved in ~/.jam/prefs.json).
@@ -61,6 +63,10 @@ function parseColor(s) {
 }
 for (const [k, c] of Object.entries(prefs.get().colors || {})) if (AIS[k] && Array.isArray(c)) AIS[k].color = c;
 if (Array.isArray((prefs.get().colors || {}).user)) ui.setUserColor(prefs.get().colors.user);
+// The input hint names the new-line key that works on this machine: the one last used here (prefs.json is per
+// machine), else Shift+Enter if Windows Terminal is set up for it, else Ctrl+Enter.
+{ let k = prefs.get().newlineKey; if (!k) try { k = require('../lib/glow.cjs').shiftEnterWorks() ? 'shift+enter' : 'ctrl+enter'; } catch {}
+  ui.setNewlineKey(k, key => prefs.set({ newlineKey: key })); }
 
 // Which model answers: last one an AI reported in this jam, else its CLI config.
 function modelOf(ai) { return prettyModel((S && S.meta.models && S.meta.models[ai]) || configModel(ai)); }
@@ -79,7 +85,7 @@ const memberModels = () => Object.fromEntries(S.meta.members.map(ai => [ai, rawM
 function leadWarning() {
   const ratings = models.load(), ms = memberModels();
   const top = models.strongest(S.meta.members, ms, ratings, S.meta.lead);
-  if (top && top !== S.meta.lead) console.log(dim(`  note: ${S.meta.lead} runs ${modelOf(S.meta.lead)} (${(ratings[models.modelKey(ms[S.meta.lead])] || {}).level || 'not rated'}); ${top} runs ${modelOf(top)} (${ratings[models.modelKey(ms[top])].level}). For complex work: /lead ${top}`));
+  if (top && top !== S.meta.lead) console.log(jl(`  note: ${S.meta.lead} runs ${modelOf(S.meta.lead)} (${(ratings[models.modelKey(ms[S.meta.lead])] || {}).level || 'not rated'}); ${top} runs ${modelOf(top)} (${ratings[models.modelKey(ms[top])].level}). For complex work: /lead ${top}`));
 }
 // Only AIs with usage left count (Codex review 2026-12-01: "strongest available", not just strongest). A lead the
 // user picked stays while it can answer; once it is out of usage, jam picks again.
@@ -96,8 +102,8 @@ async function autoLead(why) {
     const was = S.meta.lead;
     S.meta.lead = top; S.meta.leadByUser = false; S.saveMeta();
     const lv = (ratings[models.modelKey(ms[top])] || {}).level || 'not rated';
-    status.log(dim(`    lead: ${top} (${modelOf(top)}, ${lv}) instead of ${was} (${leadOut ? 'out of usage' : modelOf(was)}) · ${why} · /lead overrides`));
-  } catch (e) { status.log(dim(`    lead check failed: ${e.message}`)); }
+    status.log(jl(`    lead: ${top} (${modelOf(top)}, ${lv}) instead of ${was} (${leadOut ? 'out of usage' : modelOf(was)}) · ${why} · /lead overrides`));
+  } catch (e) { status.log(jl(`    lead check failed: ${e.message}`)); }
 }
 // Models nobody rated yet: one AI looks them up on the web and writes ~/.jam/models.json.
 let rating = null;
@@ -115,16 +121,16 @@ function rateUnknown() {
     if (!pick) return;
     const { who, todo } = pick;
     todo.forEach(ai => ratingTried.add(models.modelKey(ms[ai])));
-    status.log(dim(`    ${who} looks up ${todo.map(a => modelOf(a)).join(', ')} on the web to rate ${todo.length > 1 ? 'them' : 'it'}`));
+    status.log(jl(`    ${who} looks up ${todo.map(a => modelOf(a)).join(', ')} on the web to rate ${todo.length > 1 ? 'them' : 'it'}`));
     const h = runTurn(who, models.ratePrompt(todo.map(ai => ({ ai, model: ms[ai] }))), { sessionId: null, cwd: S.meta.cwd, onEvent: () => {} });
     const r = await Promise.race([h.promise, new Promise(res => setTimeout(() => { h.cancel(); res({ ok: false, error: 'timed out' }); }, 180000))]);
     addTokens(who, r.usage);
     const got = r.ok ? models.parseRatings(r.text, who, undefined, r.model || ms[who]) : {};
-    if (!Object.keys(got).length) { status.log(dim(`    rating failed (${who}: ${r.error || 'no rating lines'})`)); return; }
+    if (!Object.keys(got).length) { status.log(jl(`    rating failed (${who}: ${r.error || 'no rating lines'})`)); return; }
     models.addLocal(got);                                          // local file only; the shipped library stays as is
-    status.log(dim(`    rated: ${Object.entries(got).map(([k, v]) => `${k} ${v.level}`).join(', ')} (~/.jam/models.json)`));
+    status.log(jl(`    rated: ${Object.entries(got).map(([k, v]) => `${k} ${v.level}`).join(', ')} (~/.jam/models.json)`));
     autoLead('after rating');
-  })().catch(e => status.log(dim(`    rating failed: ${e.message}`))).finally(() => { rating = null; });
+  })().catch(e => status.log(jl(`    rating failed: ${e.message}`))).finally(() => { rating = null; });
   return rating;
 }
 
@@ -153,7 +159,7 @@ function maybeFresh(ai, u) {
   const f = freshReason(ai, u);
   if (!f) return;
   S.provider(ai).sessionId = null;
-  status.log(dim(`    ${ai} read ${fmtK(f.fresh)} new (${fmtK(f.total)} total) tokens that turn; its next turn starts a fresh session with the brief, board + recent messages`));
+  status.log(jl(`    ${ai} read ${fmtK(f.fresh)} new (${fmtK(f.total)} total) tokens that turn; its next turn starts a fresh session with the brief, board + recent messages`));
   recordAgreed(ai);
 }
 // One extraction call at a time; it covers every event since the last one, so resets that pile up share a call.
@@ -170,12 +176,12 @@ function recordAgreed(resetAi) {
     const h = runTurn(who, prompt, { sessionId: null, cwd: S.meta.cwd, effort: LOW_EFFORT[who], onEvent: () => {} });
     const r = await Promise.race([h.promise, new Promise(res => setTimeout(() => { h.cancel(); res({ ok: false, error: 'timed out' }); }, 120000))]);
     addTokens(who, r.usage);
-    if (!r.ok) { status.log(dim(`    could not record agreed points (${who}: ${r.error || 'no answer'})`)); return; }
+    if (!r.ok) { status.log(jl(`    could not record agreed points (${who}: ${r.error || 'no answer'})`)); return; }
     const added = addAgreed(boardFile(), parseAgreed(r.text));
     S.meta.agreedSeq = upTo; S.saveMeta();
     if (added.length) S.add({ kind: 'agreed', ai: who, items: added });
-    status.log(dim(`    ${who} put ${added.length ? `${added.length} agreed point${added.length > 1 ? 's' : ''}` : 'nothing new'} on the board before ${resetAi}'s reset`));
-  })().catch(e => status.log(dim(`    recording agreed points failed: ${e.message}`))).finally(() => { agreeing = null; });
+    status.log(jl(`    ${who} put ${added.length ? `${added.length} agreed point${added.length > 1 ? 's' : ''}` : 'nothing new'} on the board before ${resetAi}'s reset`));
+  })().catch(e => status.log(jl(`    recording agreed points failed: ${e.message}`))).finally(() => { agreeing = null; });
   return agreeing;
 }
 // Pasted images (Alt+V / empty paste in the editor): saved into the session folder, shown as [image N] chips; the
@@ -246,7 +252,11 @@ In the conversation:
 // A short go-signal to several AIs = work round (everyone starts its agreed part); otherwise parallel = discuss only.
 // Without this, one AI read "do not edit unless explicitly asked" strictly and only acknowledged "go".
 const GO = /^((ok(ay)?|alright|yes|yep|nice|good|cool|great)[\s,!.]*)*(let'?s\s+)?(go|build( it)?|do it|ship it|start)\b/i;
-const isGo = text => text.length < 160 && GO.test(text.trim());
+// A short message that ends in "go" counts too ("…you guys figure it out go"), unless it is a question. No punctuation
+// needed (2026-12-01, the user: "mostly just go, AI should infer the meaning"); in a jam, a trailing go means go.
+const GO_END = /\bgo[!.\s]*$/i;
+// A question is never a go, wherever the go is ("go?", "should we go?"; Codex review: GO ran before the check).
+const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && (GO.test(t) || GO_END.test(t)); };
 
 const GO_LINES = {
   'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | doing". A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | doing"); jam starts that AI again once they are done. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
@@ -385,7 +395,7 @@ async function runJob(j, { hold = false, handles }) {
   // Quiet for a minute: say so, so a turn that waits on something (or hangs) never looks like nothing is happening.
   const quiet = setInterval(() => {
     const m = Math.floor((Date.now() - lastAt) / 60000);
-    if (m >= 1 && (Date.now() - lastAt) % 60000 < 15000) status.log(dim(`  ${j.ai} still working, quiet for ${m} min · last: ${lastLine.slice(0, 70)} · esc stops`));
+    if (m >= 1 && (Date.now() - lastAt) % 60000 < 15000) status.log(jl(`  ${j.ai} still working, quiet for ${m} min · last: ${lastLine.slice(0, 70)} · esc stops`));
   }, 15000);
   if (handles.add) handles.add(h); else handles.push(h);
   const r = await h.promise;
@@ -404,14 +414,14 @@ async function runJob(j, { hold = false, handles }) {
   const gist = (lines.map(l => /^done:\s*(.+)$/i.exec(l)).filter(Boolean).pop() || [])[1] || lines.find(Boolean);   // its own "done:" line, else the first line
   note(r.ok ? 'done' : r.cancelled ? 'stopped' : 'failed', r.ok ? gist || 'answered' : r.error || '', [...written]);
   status.set(j.ai, r.ok ? (hold ? 'held' : 'done') : r.cancelled ? 'stopped' : 'failed');
-  if (!r.ok && turnSays[j.ai]?.length) { status.log(dim(`  ${j.ai} got this far:`) + '\n' + sayBlock(j.ai, turnSays[j.ai])); delete turnSays[j.ai]; }   // no answer: still show its steps
+  if (!r.ok && turnSays[j.ai]?.length) { status.log(jl(`  ${j.ai} got this far:`) + '\n' + sayBlock(j.ai, turnSays[j.ai])); delete turnSays[j.ai]; }   // no answer: still show its steps
   if (!hold && r.ok && j.onDone) j.onDone(r);
   if (!r.ok && !r.cancelled) {
     if (r.limited) {
       usageMark(j.ai, r.error);
       if (j.ai === S.meta.lead) autoLead('the lead ran out of usage');   // pick an available lead at once
       status.log(`  ${rgb([230, 150, 70], '✗')} ${tag(j.ai)} ${rgb([230, 150, 70], 'ran out of usage and will not answer')} ${dim('· ' + r.error)}`);
-      status.log(dim(`    /out ${j.ai}, or wait for the reset and send it again`));
+      status.log(jl(`    /out ${j.ai}, or wait for the reset and send it again`));
     } else status.log(`  ${rgb([200, 120, 90], '✗')} ${tag(j.ai)} ${dim(r.error)}`);
   }
   return { ...j, r };
@@ -480,23 +490,13 @@ const boardFile = () => path.join(S.dir, 'board.md');
 const readBoard = () => { try { return fs.readFileSync(boardFile(), 'utf8').trim(); } catch { return ''; } };
 const boardMtime = () => { try { return fs.statSync(boardFile()).mtimeMs; } catch { return 0; } };
 const boardBlock = () => { const b = live.boardForPrompt(readBoard()); return `--- board (${boardFile()}) ---\n${b || '(empty)'}\n`; };
-function boardOwners() {                                           // file name -> owner
-  const m = new Map();
-  for (const line of readBoard().split('\n')) {
-    const o = /^\s*-\s*\[?\s*(claude|codex|gemini)\b/i.exec(line);
-    const f = o && /files?\s*:\s*([^|]+)/i.exec(line);
-    if (!f || /\|\s*done\s*$/i.test(line)) continue;                // finished tasks free their files
-    for (const x of f[1].split(/[,\s]+/).filter(Boolean)) m.set(path.basename(x.replace(/[`'"]/g, '')).toLowerCase(), o[1].toLowerCase());
-  }
-  return m;
-}
 const warned = new Set();
 function watchWrite(ai, text) {                                    // returns the written file (for live.md), or null
   const w = live.writtenFile(text);                                 // also agy's write_file / replace_file_content
   if (!w) return null;
   const file = path.basename(w).toLowerCase();
-  const owner = boardOwners().get(file);
-  if (!owner || owner === ai || warned.has(ai + '|' + file)) return w;
+  const owner = live.conflictOwner(readBoard(), S.meta.members, ai, file);   // tasks waiting AFTER ai don't count
+  if (!owner || warned.has(ai + '|' + file)) return w;
   warned.add(ai + '|' + file);
   status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${ai} is editing ${file}, which the board gives to ${owner}`)}`);
   S.add({ kind: 'conflict', ai, file, owner });
@@ -523,7 +523,7 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
   const enqueue = (ai, m) => {
     const l = lane(ai);
     l.pending.push({ ev, text, think, images, mode: m });
-    if (l.busy) status.log(dim(`    queued for ${ai}: it is still working; it gets this as its next turn`));
+    if (l.busy) status.log(jl(`    queued for ${ai}: it is still working; it gets this as its next turn`));
     else runLane(ai);
   };
   if (mode === 'go') {
@@ -543,14 +543,14 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
     const rest = targets.filter(a => a !== lead), since = boardMtime();
     enqueue(lead, 'go-lead');
     if (rest.length) {
-      status.log(dim(`    ${lead} writes the split onto the board first; ${rest.join(', ')} start${rest.length > 1 ? '' : 's'} as soon as it is there`));
+      status.log(jl(`    ${lead} writes the split onto the board first; ${rest.join(', ')} start${rest.length > 1 ? '' : 's'} as soon as it is there`));
       waitBoard(since, 90000).then(ok => {
-        if (!ok) status.log(dim(`    no board update from ${lead} after 90 s; starting ${rest.join(', ')} anyway`));
+        if (!ok) status.log(jl(`    no board update from ${lead} after 90 s; starting ${rest.join(', ')} anyway`));
         // AFTER tasks whose deps are not done yet are held, not started: no wasted "waiting" turn
         const board = readBoard(), W = live.waits(board, S.meta.members);
         const held = live.heldAtLaunch(W, rest, live.doneOnBoard(board, S.meta.members));
         for (const ai of held) goRound.held.add(ai);
-        if (held.length) status.log(dim('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
+        if (held.length) status.log(jl('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
         for (const ai of rest) if (!held.includes(ai)) enqueue(ai, 'go-follow');
       });
     }
@@ -574,7 +574,7 @@ function resumeWaiting() {
     for (const d of deps) if (!(goRound.finished[d] >= (goRound.starts[d] || 0))) goRound.finished[d] = now - 1;
     goRound.held.delete(ai); goRound.starts[ai] = now;              // one start per finish, even if this turn fails
     const ev = S.add({ kind: 'resume', ai, deps });
-    status.log(dim(`    ${deps.join(' and ')} finished; ${ai} picks up its task now`));
+    status.log(jl(`    ${deps.join(' and ')} finished; ${ai} picks up its task now`));
     lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
     runLane(ai);
   }
@@ -591,7 +591,7 @@ async function runLane(ai) {
       const batch = l.pending.splice(0), last = batch[batch.length - 1];
       const mode = (batch.find(b => b.mode.startsWith('go')) || last).mode;
       if (!S.provider(ai).sessionId && agreeing) {                   // fresh session: let the agreed points land first
-        status.log(dim(`    ${ai} waits for the agreed points to reach the board`));
+        status.log(jl(`    ${ai} waits for the agreed points to reach the board`));
         await agreeing;
       }
       const goTurn = goRound && mode.startsWith('go') ? goRound : null;   // chains: when this go turn started/ended
@@ -615,7 +615,7 @@ async function runLane(ai) {
         if (live.finishedTurn(turn)) { if (!(goTurn.finished[ai] >= started)) goTurn.finished[ai] = goTurn.ends[ai]; }   // already counted via its board line
         else {
           const board = readBoard(), waiting = [...live.waits(board, S.meta.members)].filter(([a, deps]) => deps.includes(ai) && !live.doneOnBoard(board, S.meta.members).has(ai)).map(([a]) => a);
-          if (waiting.length) status.log(dim(`    ${ai} stopped without finishing; ${waiting.join(', ')} stay${waiting.length > 1 ? '' : 's'} held (a "| done" on its board line releases ${waiting.length > 1 ? 'them' : 'it'})`));
+          if (waiting.length) status.log(jl(`    ${ai} stopped without finishing; ${waiting.join(', ')} stay${waiting.length > 1 ? '' : 's'} held (a "| done" on its board line releases ${waiting.length > 1 ? 'them' : 'it'})`));
         }
       }
       if (goRound) setImmediate(resumeWaiting);   // after EVERY turn: a held AI that answered a plain message meanwhile still gets its task

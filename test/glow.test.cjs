@@ -50,4 +50,14 @@ for (const eol of ['\n', '\r\n']) {
   assert.ok(/no jam settings/.test(glow.removeGlow()[0]), 'second remove is a no-op');
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+// Shift+Enter binding in Windows Terminal settings (new id-based and old inline format)
+{
+  const B = require('../lib/glow.cjs')._test.bindsShiftEnter;
+  assert.ok(B('"actions": [{ "command": { "action": "sendInput", "input": "\\u001b\\r" }, "id": "User.ShiftEnterNewline" }], "keybindings": [{ "id": "User.ShiftEnterNewline", "keys": "shift+enter" }]'), 'new format');
+  assert.ok(B('{ "command": { "action": "sendInput", "input": "\\u001b\\n" }, "keys": "shift+enter" }'), 'old inline format');
+  assert.ok(!B('"keybindings": [{ "id": "Terminal.CopyToClipboard", "keys": "ctrl+c" }]'), 'no binding');
+  assert.ok(!B('{ "command": { "action": "sendInput", "input": "\\u001b\\r" }, "keys": "ctrl+enter" }'), 'bound to another key');
+  assert.ok(!B('"actions": [{ "command": { "action": "sendInput", "input": "\\u001b\\r" }, "id": "User.Other" }], "keybindings": [{ "id": "User.Mine", "keys": "shift+enter" }]'), 'shift+enter and an unrelated sendInput (Codex review)');
+  assert.ok(!B('"keybindings": [{ "id": "Terminal.FindText", "keys": "shift+enter" }], "x": { "command": { "action": "sendInput", "input": "\\u001b\\r" } }'), 'shift+enter bound to something else');
+}
 console.log('glow ok');
