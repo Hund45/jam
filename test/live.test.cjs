@@ -93,5 +93,11 @@ assert.deepStrictEqual(L.readyToResume(W, { claude: 2, codex: 9, gemini: 8 }), [
 assert.deepStrictEqual(L.readyToResume(W, { claude: 2, codex: 4 }), [], 'gemini never ran: normal start, not a resume');
 assert.deepStrictEqual(L.readyToResume(W, { claude: 2, codex: 4, gemini: 8 }, a => a === 'codex'), [], 'busy AIs are left alone');
 
+// once-only actions belong to the lead
+assert.ok(L.leadOnlyLine('claude', 'claude').includes('You are the lead'));
+assert.ok(/The lead is claude: leave them to claude/.test(L.leadOnlyLine('codex', 'claude')));
+assert.ok(L.leadOnlyLine('codex', 'claude').includes('git commit, push'));
+assert.strictEqual(L.leadOnlyLine('codex', undefined), '');
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('live ok');
