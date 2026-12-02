@@ -182,6 +182,17 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   }
   if (kind == 0.0) return col;
   rowY = (floor(rowY / px.y) + 0.5) * px.y;          // a pixel centre: on the edge, colours blend and checks miss
+  if (kind == 1.0) {
+    // Read the data row at its vertical middle. The scan above steps 5 px from the window's bottom edge, so where it
+    // first hits the row depends on the window height: after a snap it could hit the row's last pixel line, where
+    // the terminal blends it with the row below - still "data", but the cell width read there came out wrong and
+    // the glow stopped reacting (one more prompt line moved the row and it worked again). Walk to the row's top
+    // and bottom (1 px steps, centre column) and use the middle.
+    float top = rowY, bot = rowY;
+    [loop] for (int u = 1; u < 48; u++) { float yy = rowY - u * px.y; if (yy <= 0.0 || !isData(shaderTexture.SampleLevel(samplerState, float2(0.5, yy), 0).rgb)) break; top = yy; }
+    [loop] for (int d = 1; d < 8; d++)  { float yy = rowY + d * px.y; if (yy >= 1.0 || !isData(shaderTexture.SampleLevel(samplerState, float2(0.5, yy), 0).rgb)) break; bot = yy; }
+    rowY = (floor(0.5 * (top + bot) / px.y) + 0.5) * px.y;
+  }
   if (isAny(col.rgb)) col.rgb = bgc;                 // jam's data and marker cells are never shown as such (the data row was visible)
   if (kind == 3.0) return col;
   // jam's prompt box (the band-grey rows you type in) is a clean zone in every preset: no glow, no tint, nothing
