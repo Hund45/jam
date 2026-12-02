@@ -660,7 +660,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float d = length(dv) / r;
       float ag = role == 1 ? agS : role == 2 ? agH : agK, amp = role == 3 ? 0.5 : 1.0;
       float ef = role == 1 ? fS : role == 2 ? fH : role == 0 ? fK : 0.5 * fK;
-      bool streak = anyF && ef > 0.02 && abs(dv.y) < r * 0.6 && abs(dv.x) < r * 32.0;
+      bool streak = anyF && ef > 0.02 && abs(dv.y) < r * 0.6 && abs(dv.x) < r * 14.0;
       if (d > 14.0 && !streak && (along > 0.0 || along < -tl - r || abs(across) > r)) continue;
       float fade = smoothstep(1.0, 0.85, z) * smoothstep(0.0, 0.12, z);
       float3 oc = mcol ? neon[role] : neon[(int)(hash(float2(k2, cyc + 9.1)) * 4.999)];
@@ -695,7 +695,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float3 fl = 0.0;
       [branch] if (anyF && ef > 0.02) {                            // flare: wide soft bloom + a short horizontal lens streak
         float sx = dv.x / r, sy = dv.y / r;
-        fl = (oc * exp(-d * 0.55) * 0.3 + lerp(oc, float3(0.8, 0.9, 1.0), 0.5) * exp(-sy * sy * 40.0) * exp(-abs(sx) * 0.18) * 0.5) * ef;
+        fl = (oc * exp(-d * 0.9) * 0.3 + lerp(oc, float3(0.8, 0.9, 1.0), 0.5) * exp(-sy * sy * 40.0) * exp(-abs(sx) * 0.4) * 0.5) * ef;
       }
       glow += (oc * (halo + trail) + body + rc * (rim * 1.3 + shock) + fl) * fade * (0.45 + 0.5 * l) * lift;
     }
