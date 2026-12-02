@@ -142,5 +142,28 @@ assert.ok(/The lead is claude: leave them to claude/.test(L.leadOnlyLine('codex'
 assert.ok(L.leadOnlyLine('codex', 'claude').includes('git commit, push'));
 assert.strictEqual(L.leadOnlyLine('codex', undefined), '');
 
+// board in prompts: finished tasks and "no part" lines fold into one line; the last 4 finished stay; open tasks stay
+const big = ['- claude: open | files: a | doing', ...Array.from({ length: 6 }, (_, i) => `- claude: t${i} | files: x | done`), '- gemini: no part (not in this jam)', '- gemini: no part (not in this jam)', '- codex: AFTER claude, review | files: none | doing'].join('\n');
+const fb = L.boardForPrompt(big).split('\n');
+assert.strictEqual(fb[0], '(4 earlier finished tasks not shown; the board file has them all)');
+assert.ok(fb.includes('- claude: open | files: a | doing') && fb.includes('- codex: AFTER claude, review | files: none | doing'));
+assert.strictEqual(fb.filter(l => /no part/.test(l)).length, 2, 'last 4 finished: t4, t5 and both no-part lines');
+assert.ok(!fb.includes('- claude: t3 | files: x | done'));
+
+// codex reports running session totals: a turn is the difference to the last turn's totals
+{
+  const { _parse: P } = require('../lib/adapters.cjs');
+  const s1 = { text: '', base: { in: 137415, cached: 91520, out: 624 } };
+  P('codex', { type: 'turn.completed', usage: { input_tokens: 175379, cached_input_tokens: 122240, output_tokens: 762, reasoning_output_tokens: 49 } }, s1, process.cwd());
+  assert.deepStrictEqual(s1.usage, { in: 37964, cached: 30720, out: 138 });
+  assert.deepStrictEqual(s1.sessionUsage, { in: 175379, cached: 122240, out: 762 });
+  const s2 = { text: '', base: { in: 379678, cached: 317824, out: 900 } };          // new session: totals restart
+  P('codex', { type: 'turn.completed', usage: { input_tokens: 20811, cached_input_tokens: 12416, output_tokens: 300 } }, s2, process.cwd());
+  assert.deepStrictEqual(s2.usage, { in: 20811, cached: 12416, out: 300 });
+  const s3 = { text: '' };                                                            // fresh: no base
+  P('codex', { type: 'turn.completed', usage: { input_tokens: 5000, cached_input_tokens: 0, output_tokens: 10 } }, s3, process.cwd());
+  assert.deepStrictEqual(s3.usage, { in: 5000, cached: 0, out: 10 });
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('live ok');

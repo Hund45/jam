@@ -161,7 +161,8 @@ function addTokens(ai, u) {
 // codex: 60k fired almost every turn (tool calls re-read context) -> no cache at all. gemini (agy): a resumed
 // conversation averaged ~2M input tokens per turn in a long jam (161k of them uncached), so it resets much sooner.
 // 2026-12-01: total input counts cached re-reads too (codex: 181k total but 25k uncached in one turn), so the old
-// 200k/150k totals reset almost every turn. Now: uncached input per turn, with a total cap (lib/live.cjs).
+// 200k/150k totals reset almost every turn. Now: uncached input with a total cap (lib/live.cjs). For codex these are
+// the session's running totals (that is what codex reports; 2026-12-02), so it resets once the session has read 60k new.
 // A reset first records what the jam agreed onto the board (one AI call), so the fresh session keeps it.
 function maybeFresh(ai, u) {
   const f = freshReason(ai, u);
@@ -290,7 +291,7 @@ Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conv
 Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.
 If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.
 While you work with tools, keep the user posted like in your own CLI: before each step write one short plain line of text, e.g. "Checking whether the repo is in sync." or "Found it: the label ignores members; fixing that next." The user sees these live; the final reply still sums it up.
-Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${ai === S.meta.lead ? handoff.handoffLine(HANDOFF) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to. Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${ai === S.meta.lead ? handoff.handoffLine(HANDOFF) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to. Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' + (S.meta.members.length > 1 ? ' Add what the others are likely to miss (a disagreement, a correction, a risk, a fact); if you would only agree with or repeat the conversation, answer in one line.' : '') : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
@@ -379,7 +380,9 @@ async function runJob(j, { hold = false, handles }) {
   if (logLive) try { fs.writeFileSync(liveF + '.' + j.ai + '.seen', String(liveAt)); } catch {}
   const t0 = Date.now(), rawSt = {};
   actLog(j.ai, { k: 'start', text: j.task ? String(j.task).replace(/\s+/g, ' ').slice(0, 200) : (j.effort ? `effort ${j.effort}` : '') });
+  const tot = S.provider(j.ai).usageTotal;                       // codex: session totals after its last turn
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images,
+    base: tot && tot.id === j.sessionId ? tot : null,
     env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai }, onRaw: e => { for (const x of actlog.describe(j.ai, e, rawSt)) actLog(j.ai, x); }, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
@@ -416,6 +419,7 @@ async function runJob(j, { hold = false, handles }) {
   if (handles.delete) handles.delete(h);
   noteModel(j.ai, r);
   addTokens(j.ai, r.usage);
+  if (r.sessionUsage && r.sessionId) S.provider(j.ai).usageTotal = { id: r.sessionId, ...r.sessionUsage };
   actLog(j.ai, { k: 'end', ms: Date.now() - t0, ok: r.ok, cancelled: !!r.cancelled, usage: r.usage, calls: turnCalls[j.ai] || 0 });
   // Issues from here on go into its next prompt. Claude's hook already delivered what it read mid-turn (its mark),
   // so only later lines are repeated; the others get everything written since their turn started.
@@ -617,7 +621,7 @@ async function runLane(ai) {
         images: batch.flatMap(b => b.images.map(p => p.file)),
         onDone: r => {
           Object.assign(S.provider(ai), { sessionId: r.sessionId, lastSeq: last.ev.seq });
-          maybeFresh(ai, r.usage);
+          maybeFresh(ai, r.sessionUsage || r.usage);
           S.saveMeta();
           S.add({ kind: 'reply', ai, text: r.text, mode: 'quick', replyTo: last.ev.seq });
           printAnswer(ai, r.text);
@@ -800,7 +804,7 @@ async function propose() {
     'From this jam so far, propose up to 5 short decision statements worth recording: only things that were actually agreed or decided, not new ideas. Output ONLY lines that start with "- ".');
   const [res] = await runMany([{ ai: lead, prompt, sessionId: S.provider(lead).sessionId }]);
   if (!res.r.ok) return;
-  Object.assign(S.provider(lead), { sessionId: res.r.sessionId, lastSeq: ev.seq }); maybeFresh(lead, res.r.usage); S.saveMeta();
+  Object.assign(S.provider(lead), { sessionId: res.r.sessionId, lastSeq: ev.seq }); maybeFresh(lead, res.r.sessionUsage || res.r.usage); S.saveMeta();
   const items = res.r.text.split('\n').map(l => l.trim()).filter(l => l.startsWith('- ')).map(l => l.slice(2).trim()).slice(0, 5);
   if (!items.length) { console.log(dim('  no proposals.')); return; }
   console.log('');

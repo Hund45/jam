@@ -87,7 +87,7 @@ A model with no rating, a rating older than 60 days, or a rating it made of itse
 *other* model with usage left looks it up on the web, so no model rates itself. Unrated models never count as weak.
 You never have to edit the files, but you can.
 
-**Long jams:** Codex and Gemini start a fresh session after a turn with more than 60k new (uncached) input tokens,
+**Long jams:** Codex and Gemini start a fresh session after more than 60k new (uncached) input tokens (Codex: counted over its session),
 because resumed sessions get more expensive every turn. Before that, the lead puts what the jam agreed onto the
 board as `- agreed: …` lines, so the fresh session keeps it.
 
