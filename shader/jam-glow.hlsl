@@ -159,24 +159,22 @@ float akHeightLo(float2 p, float t) {
   return 0.4 * tanh(3.0 * akFbm(p + 1.4 * vv, 2)) / 3.0;
 }
 
-// ---- bloom's orbs (bloom 2 and bloomlab 28). bv = bloomlab variant (0 = bloom): 1 bokeh, 2 drift, 3 plexus,
-// 4 spiral, 5 moods. Where orb k is now: its screen position p, depth z (1 far .. 0 at the camera) and trip number.
-float2 bloomOrb(int k, int bv, out float z, out float cyc) {
-  float t = Time * (bv == 2 ? 0.1 : 0.34) + (k + 0.5 * hash(float2(k, 4.2))) / 24.0;   // drift: a slow approach
+// ---- bloom's orbs (bloom 2 and bloomlab 28). Where orb k is now: its screen position p, depth z (1 far .. 0 at
+// the camera) and trip number. bloomlab keeps this flight exactly; only the orbs' look and their hit glow change.
+float2 bloomOrb(int k, out float z, out float cyc) {
+  float t = Time * 0.34 + (k + 0.5 * hash(float2(k, 4.2))) / 24.0;
   cyc = floor(t); z = 1.0 - frac(t);
   float zz = 0.05 + 1.4 * z;
   // golden-angle directions (each orb ~137.5 deg from the last), turned a bit every trip; never out of the very centre
   float ang = k * 2.39996 + cyc * 1.7 + hash(float2(k, cyc)) * 0.6;
-  if (bv == 4) ang += (1.0 - z) * 2.4;                                        // spiral: turns as it comes closer
   float rad = 0.35 + 0.65 * sqrt(hash(float2(cyc + 1.1, k)));
   float2 lane = float2(cos(ang) * 0.8, sin(ang) * 0.5) * rad;
-  float2 p = lane / zz * 0.35;                                                // smooth flight: audio never moves an orb
-  if (bv == 2) p += float2(sin(Time * 0.21 + k * 1.3), cos(Time * 0.17 + k * 2.1)) * 0.04 / zz;   // drift: sway sideways
-  return p;
+  return lane / zz * 0.35;                                                    // smooth flight: audio never moves an orb
 }
-// bloomlab 5 (moods): two narrow palettes it moves between, ~1 minute each
-static const float3 BL_OCEAN[5]  = { float3(0.1, 0.8, 0.9), float3(0.15, 0.35, 1.0), float3(0.3, 1.0, 0.8), float3(0.6, 0.9, 1.0), float3(0.35, 0.25, 0.9) };
-static const float3 BL_SUNSET[5] = { float3(1.0, 0.6, 0.15), float3(1.0, 0.3, 0.45), float3(1.0, 0.45, 0.3), float3(1.0, 0.8, 0.35), float3(0.9, 0.25, 0.6) };
+// bloomlab: colours by part (4, 5): kick magenta-red, snare cyan-white, hat gold, bass violet (+ pink for speed lines)
+static const float3 BL_PART[5] = { float3(1.0, 0.12, 0.4), float3(0.4, 0.95, 1.0), float3(1.0, 0.75, 0.2), float3(0.55, 0.2, 1.0), float3(1.0, 0.35, 0.75) };
+static const float3 BL_L = float3(-0.5, 0.6, 0.62);                          // key light: upper left, toward you
+static const float3 BL_H = float3(-0.278, 0.334, 0.901);                     // half vector of BL_L and the view
 
 float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   float4 col = shaderTexture.Sample(samplerState, tex);
@@ -605,6 +603,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
 
   if (preset == 2.0 || preset == 28.0) {
     int bv = preset == 28.0 ? LAB_VARIANT : 0;                     // bloomlab variant; 0 = bloom itself
+    // bloomlab: 1 glass (3D orbs), 2 pearl (3D + thin-film shimmer), 3 hit flare, 4 colours by part, 5 = 1 + 3 + 4
+    bool g3d = bv == 1 || bv == 2 || bv == 5, flare = bv == 3 || bv == 5, mcol = bv == 4 || bv == 5;
     // ---- bloom: a warp flight through neon orbs. Each orb is born far away near the centre and rushes toward
     // you (perspective: x/z), growing until it passes the camera, then is reborn far away. Round, crisp orbs
     // (bright core, neon rim, small halo) with a thin trail pointing back to the vanishing point; faint speed
@@ -612,17 +612,14 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     // through its own band, and kicks pulse them all.
     float2 uv = float2((tex.x - 0.5) * aspect, 0.5 - tex.y);
     float3 neon[5] = { float3(1.0, 0.15, 0.6), float3(0.1, 0.9, 1.0), float3(0.55, 1.0, 0.15), float3(0.25, 0.4, 1.0), float3(0.75, 0.2, 1.0) };
-    if (bv == 5) {                                                 // moods: ocean, then sunset, slowly crossing over
-      float fm = frac(Time / 120.0), m = smoothstep(0.4, 0.5, fm) - smoothstep(0.9, 1.0, fm);
-      [unroll] for (int ni = 0; ni < 5; ni++) neon[ni] = lerp(BL_OCEAN[ni], BL_SUNSET[ni], m);
-    }
+    if (mcol) { [unroll] for (int ni = 0; ni < 5; ni++) neon[ni] = BL_PART[ni]; }
     // speed lines: thin rays rushing outward
     float ru = length(uv), au = atan2(uv.y, uv.x);
     float ray = hash(float2(floor(au * 60.0), 1.3));
     float flow = frac(log(max(ru, 1e-3)) * 1.2 - Time * 1.1 + ray * 10.0);
     float sline = step(0.9, ray) * smoothstep(0.0, 0.08, flow) * smoothstep(0.45, 0.1, flow) * smoothstep(0.04, 0.5, ru);
     glow += neon[(int)(ray * 47.0) % 5] * sline * 0.18;
-    glow += (bv == 5 ? neon[1] * 0.7 : float3(0.5, 0.3, 1.0)) * exp(-ru * 7.0) * 0.25;   // glow at the vanishing point
+    glow += float3(0.5, 0.3, 1.0) * exp(-ru * 7.0) * 0.25;   // glow at the vanishing point
     // the parts of the music, from the data row: kick (cell 1), snare (6), hat (7) ages in seconds; bass tone (8)
     float agK = 9.0, agS = 9.0, agH = 9.0, toneL = 0.3;
     if (kind == 1.0 && cw0 > 0.0) {
@@ -636,10 +633,13 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       if (isSig(c8)) toneL = c8.r;
     }
     float pK = exp(-agK * 6.0), pS = exp(-agS * 8.0), pH = exp(-agH * 14.0);
+    // hit flare (3, 5): ~0.5 s per part after it hits; bass orbs flare half on the kick
+    float fK = flare ? exp(-agK * 5.0) : 0.0, fS = flare ? exp(-agS * 5.0) : 0.0, fH = flare ? exp(-agH * 5.0) : 0.0;
+    bool anyF = max(fK, max(fS, fH)) > 0.02;
     [loop] for (int k2 = 0; k2 < 24; k2++) {
       // spacing: trips evenly staggered (a new orb every 1/24 of a trip) instead of random clumps (bloomOrb)
       float z, cyc;
-      float2 p = bloomOrb(k2, bv, z, cyc);                         // z: 1 = far, 0 = at the camera
+      float2 p = bloomOrb(k2, z, cyc);                         // z: 1 = far, 0 = at the camera
       float zz = 0.05 + 1.4 * z;
       // each orb listens to one part (equal shares, neighbours differ): 0 kick, 1 snare, 2 hat, 3 bass
       int role = k2 & 3;
@@ -653,43 +653,51 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float grow = role == 0 ? 1.0 + 0.45 * pK : role == 3 ? 0.85 + 0.3 * toneL : 1.0;   // kick swells, bass breathes
       float lift = role == 0 ? 1.0 + 0.4 * pK : role == 1 ? 1.0 + 0.8 * pS : role == 2 ? 1.0 + 0.4 * pH : 0.85 + 0.3 * toneL;
       float r = (0.011 + 0.008 * l) / zz * grow;
-      // bokeh: near orbs are out of focus - a bigger, softer disc with the same light spread over it
-      float dof = bv == 1 ? (1.0 - z) * (1.0 - z) : 0.0, bk = rsqrt(1.0 + 3.0 * dof);
-      r *= 1.0 + 3.0 * dof;
       float2 dv = uv - p;
       float2 rd = length(p) > 1e-4 ? normalize(p) : float2(1, 0);
       float along = dot(dv, rd), across = dot(dv, float2(-rd.y, rd.x));
-      float tl = (bv == 1 || bv == 2) ? 0.0 : min(length(p) * 0.45, 0.35) * (1.0 - z);   // trail length (none: bokeh, drift)
+      float tl = min(length(p) * 0.45, 0.35) * (1.0 - z);           // trail length
       float d = length(dv) / r;
-      if (bv == 3 && (k2 & 1) == 0) {                             // 12 links (every other orb): half the cost
-        // plexus: a thin line to orb k+5 (~32 deg round, a little deeper), lit up by the snare; long links fade out
-        float zq, cq;
-        float2 q = bloomOrb((k2 + 5) % 24, bv, zq, cq);
-        if (all(uv > min(p, q) - 0.02) && all(uv < max(p, q) + 0.02)) {   // only near the line (speed)
-          float2 pa = uv - p, ba = q - p;
-          float hs = saturate(dot(pa, ba) / max(dot(ba, ba), 1e-6)), ds = length(pa - ba * hs);
-          float wl = 0.0015 + 0.002 * (1.0 - min(z, zq));
-          float fz = smoothstep(1.0, 0.85, z) * smoothstep(0.0, 0.12, z) * smoothstep(1.0, 0.85, zq) * smoothstep(0.0, 0.12, zq);
-          glow += lerp(float3(0.4, 0.6, 1.0), float3(1, 1, 1), 0.5 * pS) * exp(-ds * ds / (wl * wl)) * smoothstep(0.9, 0.2, length(ba)) * fz * (0.12 + 0.35 * pS);
-        }
-      }
-      if (d > (bv == 1 ? lerp(14.0, 3.0, saturate(dof * 3.0)) : 14.0) && (along > 0.0 || along < -tl - r || abs(across) > r)) continue;   // bokeh: big discs, no wide halo
-      float fade = smoothstep(1.0, 0.85, z) * smoothstep(0.0, 0.12, z);
-      float3 oc = neon[(int)(hash(float2(k2, cyc + 9.1)) * 4.999)];
-      if (role == 1) oc = lerp(oc, float3(1, 1, 1), 0.5 * pS);    // snare: flashes toward white
-      float disk = smoothstep(1.0, 0.9 - 0.5 * dof, d);            // crisp edge (bokeh: soft when out of focus)
-      // rubber-band ring: on its part's hit it springs out, wobbles back (~5 Hz, gone in ~0.4 s) and drops a faint echo ring
       float ag = role == 1 ? agS : role == 2 ? agH : agK, amp = role == 3 ? 0.5 : 1.0;
+      float ef = role == 1 ? fS : role == 2 ? fH : role == 0 ? fK : 0.5 * fK;
+      bool streak = anyF && ef > 0.02 && abs(dv.y) < r * 0.6 && abs(dv.x) < r * 32.0;
+      if (d > 14.0 && !streak && (along > 0.0 || along < -tl - r || abs(across) > r)) continue;
+      float fade = smoothstep(1.0, 0.85, z) * smoothstep(0.0, 0.12, z);
+      float3 oc = mcol ? neon[role] : neon[(int)(hash(float2(k2, cyc + 9.1)) * 4.999)];
+      if (mcol) oc *= lerp(float3(1.15, 1.05, 0.9), float3(0.6, 0.75, 1.05), z);   // depth: near warm and bright, far cool and dim
+      if (role == 1) oc = lerp(oc, float3(1, 1, 1), 0.5 * pS);    // snare: flashes toward white
+      float disk = smoothstep(1.0, 0.9, d);                        // crisp edge
+      // rubber-band ring: on its part's hit it springs out, wobbles back (~5 Hz, gone in ~0.4 s) and drops a faint echo ring
       float e = exp(-ag * 7.0);
-      float rr = 0.9 + 0.15 * amp * e * cos(ag * 30.0), rw = 0.09 * (1.0 + 0.8 * e) * (1.0 + 2.0 * dof);
+      float rr = 0.9 + 0.15 * amp * e * cos(ag * 30.0), rw = 0.09 * (1.0 + 0.8 * e);
       float rim = exp(-pow((d - rr) / rw, 2.0)) * (1.0 + 1.3 * amp * e);
       float shock = exp(-pow((d - 1.0 - ag * 5.0) / 0.12, 2.0)) * exp(-ag * 9.0) * 0.25 * amp;
       float3 rc = lerp(oc, float3(1, 1, 1), 0.2 * e);              // the ring runs hot white at the snap
-      float core = exp(-d * d * 4.0) * (1.0 - dof);                // bokeh: no hot core when out of focus
-      float halo = exp(-d * 1.4) * 0.3 * (role == 3 ? 0.6 + 1.2 * toneL : 1.0) * (1.0 - 0.7 * dof);   // bass: the halo breathes
+      float halo = exp(-d * 1.4) * 0.3 * (role == 3 ? 0.6 + 1.2 * toneL : 1.0) * (1.0 + 1.5 * ef);   // bass: the halo breathes
       // the tail starts at the rim (it used to run through the disc as a thin line) and is as wide as a third of the orb
       float trail = step(along, 0.0) * smoothstep(0.95, 1.6, d) * exp(-across * across / (r * r * 0.1)) * saturate(1.0 + along / max(tl, 1e-3)) * 0.6;
-      glow += (oc * (disk * (bv == 1 ? 0.55 : 0.35) + halo + trail) + rc * (rim * 1.3 + shock) + float3(1, 1, 1) * core * 0.7) * fade * (0.45 + 0.5 * l) * lift * bk;
+      float3 body = oc * disk * 0.35 + float3(1, 1, 1) * exp(-d * d * 4.0) * 0.7;   // flat disc + hot core
+      [branch] if (g3d && d < 1.0) {
+        // 3D: the disc is the front of a sphere; key light from the upper left, highlight, fresnel edge, and the
+        // light the glass gathers on the far side (lower right)
+        float3 n = float3(dv / r, sqrt(max(1.0 - d * d, 0.0)));
+        float dif = saturate(dot(n, BL_L)), fr = pow(1.0 - n.z, 3.0);
+        float3 base = oc;
+        float sp = bv == 2 ? pow(saturate(dot(n, BL_H)), 20.0) * 0.8 : pow(saturate(dot(n, BL_H)), 60.0) * 1.6;
+        if (bv == 2) {                                             // pearl: thin-film colours that shift with the angle
+          float3 film = 0.55 + 0.45 * cos(6.2832 * (n.z * 1.3 + dot(n.xy, float2(0.3, 0.2)) + Time * 0.05 + float3(0.0, 0.33, 0.67)));
+          base = lerp(oc, film, 0.55);
+        }
+        float2 cq = n.xy + BL_L.xy * 0.55;
+        float caust = bv == 2 ? 0.0 : exp(-dot(cq, cq) * 14.0) * 0.35;
+        body = disk * (base * (0.08 + 0.42 * dif + caust + (bv == 2 ? 0.25 : 0.5) * fr) + float3(1, 1, 1) * sp);
+      }
+      float3 fl = 0.0;
+      [branch] if (anyF && ef > 0.02) {                            // flare: wide soft bloom + a short horizontal lens streak
+        float sx = dv.x / r, sy = dv.y / r;
+        fl = (oc * exp(-d * 0.55) * 0.3 + lerp(oc, float3(0.8, 0.9, 1.0), 0.5) * exp(-sy * sy * 40.0) * exp(-abs(sx) * 0.18) * 0.5) * ef;
+      }
+      glow += (oc * (halo + trail) + body + rc * (rim * 1.3 + shock) + fl) * fade * (0.45 + 0.5 * l) * lift;
     }
   }
   // ---- warp, grid, cubes: scenes behind the text ------------------------------

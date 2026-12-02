@@ -106,7 +106,7 @@ puts the shader in every tab, so `jam` glows wherever you start it, at the cost 
 | Kind | Looks |
 |---|---|
 | Visualizers | `eq` (LED meter) · `neon` (sound wave) · `ring` (circular) |
-| Scenes | `bloom` · `bloomlab 1-5` (variations on bloom: bokeh, drift, plexus, spiral, moods) · `ripple` · `matrix` · `warp` · `grid` · `cubes` · `alien` ("Alien skin" by mrange, CC0) · `plasma` ("Plasma Globe" by nimitz, CC BY-NC-SA 3.0, in `shader/looks/`) · `plasmalab 1-3` (colour experiments on it: gas colours, per-tentacle tint, heat) · `alienlab 1-5` (material experiments on alien: wet gloss, light through the skin, both, + soft self-shadows, + wet clearcoat reflections) |
+| Scenes | `bloom` · `bloomlab 1-5` (orb looks on bloom: glass orbs, pearl, hit flare, colours by part, all three) · `ripple` · `matrix` · `warp` · `grid` · `cubes` · `alien` ("Alien skin" by mrange, CC0) · `plasma` ("Plasma Globe" by nimitz, CC BY-NC-SA 3.0, in `shader/looks/`) · `plasmalab 1-3` (colour experiments on it: gas colours, per-tentacle tint, heat) · `alienlab 1-5` (material experiments on alien: wet gloss, light through the skin, both, + soft self-shadows, + wet clearcoat reflections) |
 | Text effects | `wave` · `bounce` · `jelly` · `glitch` · `acid` · `shrooms` · `dmt` · `ayahuasca` · `mescaline` |
 
 The audio is split into kick, snare, hi-hat and bass line, so different parts of a look react to different parts
