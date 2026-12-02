@@ -16,8 +16,8 @@ Optional extra: **audio-reactive visuals** behind the chat in Windows Terminal (
 ```
 jam                  pick who's in (space toggles, enter starts; r resumes the last jam)
 jam +claude +codex   skip the picker
-jam --resume [id]    continue the last jam (or: jam r)
-jam sessions         list recent jams
+jam --resume [id]    continue the last jam of the project you are in (or: jam r)
+jam sessions         recent jams, grouped by project
 jam --cwd <dir>      folder the AIs work in (default: the current folder; jam-projects instead of your home folder)
 jam --doctor         check this machine and how to fix gaps
 jam --setup-glow     add the jam profile to Windows Terminal (--remove-glow takes it out again)
@@ -60,6 +60,28 @@ Each jam has a session folder (`~/.jam/sessions/<id>/`) with three shared files:
 - **Handoff beyond the session.** If you keep a shared notes file for your AIs (`~/memory/NOW.md` with a
   `## Handoff log` section, or the file in `JAM_HANDOFF_FILE`; `off` disables it), the lead is asked to add a line
   there when it commits or pushes, and on exit jam adds one itself from the board's finished tasks if nobody did.
+  The line names the jam's project.
+
+### Projects
+
+A jam belongs to the project the AIs work in: the git repo of the folder you start it in. Started somewhere that is
+not a repo (like `jam-projects`), it takes the first repo an AI edits or commits in, and keeps it.
+
+- `jam sessions` lists jams by project, newest activity first. `jam r` inside a project resumes that project's last
+  jam; outside any project it resumes the last jam overall. Jams from before projects still list and resume; their
+  project comes from their start folder or their activity log.
+- **Projects by name.** If your notes folder (the one with `NOW.md`) also has a `PROJECT_STATE.md`, jam knows the
+  projects in it (`## name …` sections, `- **name**` entries in `NOW.md`) and the projects of earlier jams. Name one
+  in a message ("let's work more on demo-game") and the AIs get one line with that turn: its folder, its notes
+  sections, its last jam. A folder that moved is found again by its name in your projects folders (the folders that
+  hold the projects of your jams, plus any in `JAM_PROJECTS`).
+- **Project notes on exit.** After a jam with finished board tasks, jam writes one short paragraph into that
+  project's newest `PROJECT_STATE.md` section (done, and what's next from the open tasks), between
+  `<!-- jam:auto -->` markers, so the next jam replaces it instead of piling up. A project without a section gets
+  one at the end; other sections are never touched. No `PROJECT_STATE.md`, or `JAM_HANDOFF_FILE=off`: nothing.
+
+Planned, not built: onboarding (a short project map for a repo that has no notes yet) and a test gate (a board task
+only counts as done after the project's tests passed).
 
 **Chains:** a board task that starts with `AFTER <ai>` waits for that AI. jam holds it back and starts it once the
 other AI has finished, meaning its answer has a `done:` line or its board line says `| done`, so nobody spends a turn

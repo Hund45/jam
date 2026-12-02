@@ -74,6 +74,7 @@ test('no personal data in the repo', () => {
 
   const hits = [];
   for (const [f, text] of repoFiles()) {
+    for (const [what, re] of words) if (re.test(f.replace(/[\/._-]+/g, " "))) hits.push(`${f}: file name has ${what}`);   // names, not just contents
     const lines = text.split(/\r?\n/);
     lines.forEach((l, i) => {
       for (const m of l.matchAll(HOME_PATH)) hits.push(`${f}:${i + 1}: home path ${m[0]}`);

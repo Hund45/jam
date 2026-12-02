@@ -9,6 +9,7 @@ const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin }
 const { Session, prefs } = require('../lib/store.cjs');
 const live = require('../lib/live.cjs');
 const actlog = require('../lib/actlog.cjs');
+const project = require('../lib/project.cjs');
 const models = require('../lib/models.cjs');
 const { freshReason, agreedPrompt, parseAgreed, addAgreed } = live;
 const ui = require('../lib/ui.cjs');
@@ -57,6 +58,28 @@ const HANDOFF = handoff.handoffFile();     // a shared NOW.md with a Handoff log
 let handoffStart = null;                   // its state when the session began (lib/handoff.cjs)
 const meta = ai => AIS[ai];
 const actLog = (ai, entry) => { if (S && S.dir) actlog.writer(S.dir)(ai, entry); };   // /log pane feed
+// Projects (lib/project.cjs). A jam started outside any repo adopts the first repo an AI writes or commits in. A user
+// message that names a known local project carries one pointer line for the AIs (once per project per jam).
+let projIdx = null;
+const projectIndex = () => projIdx ||= project.buildIndex({ handoffFile: HANDOFF, sessions: Session.index() });
+function adoptProject(entry) {
+  if (!S || S.project) return;
+  const p = project.adoptFrom(entry);
+  if (p && S.adopt(p)) status.log(dim(`  project: ${p.name} · ${p.root}`));
+}
+function projectHints(text) {
+  try {
+    const seen = S.meta.hinted ||= [], out = [];
+    for (const p of project.mentioned(text, projectIndex())) {
+      const k = p.name.toLowerCase();
+      if (seen.includes(k) || (S.project && p.root && project.samePath(S.project.root, p.root))) continue;
+      seen.push(k);
+      out.push(project.hint(p));
+    }
+    if (out.length) S.saveMeta();
+    return out.length ? { projects: out } : {};
+  } catch { return {}; }
+}
 // jam's coordination lines (lead, ratings, chains, resets): dim, AI names in their own colour, status words coloured.
 const jl = s => ui.tint(s, Object.fromEntries(Object.entries(AIS).map(([k, v]) => [k, v.color])));
 const tag = ai => rgb(meta(ai).color, meta(ai).label);
@@ -233,8 +256,8 @@ function HELP() {
 
   jam                     pick who's in, then talk
   jam --doctor            check this machine (AI CLIs, Windows Terminal, audio) and how to fix gaps
-  jam --resume [id]       continue the last jam (or one by id prefix) · also: jam r
-  jam sessions            list recent jams
+  jam --resume [id]       continue the last jam of this project (or one by id prefix) · also: jam r
+  jam sessions            recent jams, grouped by project
   jam +claude +codex      skip the picker
   jam --cwd <dir>         folder the AIs work in (default: current folder; ~/jam-projects instead of your home folder)
   jam --setup-glow        add the "jam" Windows Terminal profile for /vibe (--all-tabs: every tab; --start-dir <dir>)
@@ -295,7 +318,7 @@ Use shell commands for files, folders and programs (e.g. explorer.exe <folder> t
 }
 
 function fmt(e) {
-  if (e.kind === 'user') return `user${e.mode === 'deep' ? ' (deep question, to everyone)' : e.to?.length ? ' → ' + e.to.join(', ') : ''}: ${e.text}${e.images?.length ? '\n' + e.images.map(p => `${p.chip} = ${p.file} (pasted screenshot; open/view the file)`).join('\n') : ''}`;
+  if (e.kind === 'user') return `user${e.mode === 'deep' ? ' (deep question, to everyone)' : e.to?.length ? ' → ' + e.to.join(', ') : ''}: ${e.text}${e.images?.length ? '\n' + e.images.map(p => `${p.chip} = ${p.file} (pasted screenshot; open/view the file)`).join('\n') : ''}${e.projects?.length ? '\n' + e.projects.join('\n') : ''}`;
   if (e.kind === 'reply') return `${e.ai}${e.mode === 'blind' ? ' (blind answer)' : e.mode === 'discuss' ? ' (discussion)' : e.mode === 'debate' ? (e.side ? ` (debate, arguing ${e.side})` : ' (debate)') : e.mode === 'recap' ? ' (debate recap)' : ''}: ${e.text}`;
   if (e.kind === 'debate') return `[jam] debate ${e.action === 'start' ? (e.speakers ? `started between ${e.speakers.join(' and ')}: "${e.topic}"` : `started: "${e.topic}" - ${e.for} argues FOR, ${e.against} argues AGAINST`) : e.action === 'moderator' ? `- the user stepped in: ${e.text}` : 'paused'}`;
   if (e.kind === 'member') return `[jam] ${e.ai} ${e.action === 'in' ? 'joined' : 'left'} the jam`;
@@ -383,7 +406,7 @@ async function runJob(j, { hold = false, handles }) {
   const tot = S.provider(j.ai).usageTotal;                       // codex: session totals after its last turn
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images,
     base: tot && tot.id === j.sessionId ? tot : null,
-    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai }, onRaw: e => { for (const x of actlog.describe(j.ai, e, rawSt)) actLog(j.ai, x); }, onEvent: ev => {
+    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai }, onRaw: e => { for (const x of actlog.describe(j.ai, e, rawSt)) { actLog(j.ai, x); adoptProject(x); } }, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
       const t = ev.text.trim();
@@ -532,11 +555,11 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
   const asked = targets;
   targets = await usable(targets);                // ~0.5-1 s usage check: the glow used to freeze right after Enter
   if (!targets.length) {                          // nobody can answer: say so loudly and keep the message (resume shows it)
-    S.add({ kind: 'user', text, to: asked, mode: 'unanswered', ...(images.length ? { images } : {}) });
+    S.add({ kind: 'user', text, to: asked, mode: 'unanswered', ...projectHints(text), ...(images.length ? { images } : {}) });
     status.log(`  ${rgb([230, 150, 70], 'nobody can answer right now')} ${dim('· your message is saved; send it again once usage is back (or /in another AI)')}`);
     workEnd(); return;
   }
-  const ev = S.add({ kind: 'user', text, to: targets, mode: 'quick', ...(images.length ? { images } : {}) });
+  const ev = S.add({ kind: 'user', text, to: targets, mode: 'quick', ...projectHints(text), ...(images.length ? { images } : {}) });
   const mode = targets.length > 1 ? (isGo(text) ? 'go' : 'parallel') : 'quick';
   const enqueue = (ai, m) => {
     const l = lane(ai);
@@ -648,7 +671,7 @@ async function runLane(ai) {
 async function deep(text) {
   const members = await usable(S.meta.members);
   if (members.length < 2) { console.log(dim('  /deep needs at least two AIs with usage; use a plain message instead.')); return; }
-  const ev = S.add({ kind: 'user', text, to: members, mode: 'deep' });
+  const ev = S.add({ kind: 'user', text, to: members, mode: 'deep', ...projectHints(text) });
   const recent = S.events.filter(e => fmt(e)).slice(-40);
   const shared = `--- brief ---\n${S.brief()}\n--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nGive YOUR OWN answer to the deep question above.`;
   const packetId = `p${ev.seq}`;
@@ -966,18 +989,35 @@ async function handle(line) {
 // ---- start -----------------------------------------------------------------------------------
 async function start() {
   if (args[0] === 'sessions') {
-    for (const s of Session.list(12)) {
-      const first = s.events.find(e => e.kind === 'user' || (e.kind === 'debate' && e.action === 'start'));
-      const what = !first ? '' : first.kind === 'debate' ? 'debate: ' + first.topic : first.text;
-      console.log(`  ${bold(s.id)}  ${dim(s.meta.members.join(',') + ' · ' + s.events.length + ' events')}  ${what.slice(0, 60)}`);
+    // grouped by project, newest activity first; up to 4 jams per project, 8 projects
+    const groups = new Map();
+    for (const s of Session.index()) {
+      const k = s.project ? s.project.root.toLowerCase() : '';
+      if (!groups.has(k)) groups.set(k, { name: s.project ? s.project.name : '(no project)', root: s.project?.root || '', jams: [] });
+      groups.get(k).jams.push(s);
     }
-    console.log(dim('\n  jam --resume <id>   (a prefix is enough)'));
+    const day = t => { if (!t) return 'never'; const d = new Date(t - new Date(t).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16).replace('T', ' '); };
+    for (const g of [...groups.values()].slice(0, 8)) {
+      console.log(`\n  ${bold(g.name)}  ${dim(`last ${day(g.jams[0].activity)} · ${g.jams.length} jam${g.jams.length > 1 ? 's' : ''}${g.root ? ' · ' + g.root : ''}`)}`);
+      for (const j of g.jams.slice(0, 4)) {
+        const s = new Session(j.dir);
+        const first = s.events.find(e => e.kind === 'user' || (e.kind === 'debate' && e.action === 'start'));
+        const what = !first ? '' : first.kind === 'debate' ? 'debate: ' + first.topic : first.text;
+        console.log(`    ${j.id}  ${dim(s.meta.members.join(',') + ' · ' + s.events.length + ' events')}  ${what.replace(/\s+/g, ' ').slice(0, 60)}`);
+      }
+    }
+    console.log(dim('\n  jam r               resumes the last jam of the project you are in (outside any: the last jam)'));
+    console.log(dim('  jam --resume <id>   (a prefix is enough)'));
     return;
   }
-  const last = Session.last();
+  // Inside a project, "the last jam" is that project's; outside any (or before its first jam), the last jam overall.
+  const here = project.projectOf(CWD);
+  const hereLast = here ? Session.lastIn(here.root) : null;
+  const last = hereLast || Session.last();
   if (RESUME) {
     const s = RESUME_ID ? Session.find(RESUME_ID) : last;
     if (!s) { console.log(RESUME_ID ? `no jam matching "${RESUME_ID}" · jam sessions lists them` : 'no jam to resume.'); process.exit(1); }
+    if (!RESUME_ID && here && !hereLast) console.log(dim(`  no jam in ${here.name} yet: resuming the last jam overall (jam sessions lists them)`));
     S = s;
     prefs.set({ last: s.id });
   } else if (withArg.length) {
@@ -1063,6 +1103,8 @@ const lanesIdle = () => new Promise(resolve => { const t = setInterval(() => { i
 
 // On exit: if nobody wrote a handoff during the session, jam writes one from the board's finished tasks.
 function autoHandoff() {
-  try { const l = handoff.writeOnExit(handoffStart, readBoard(), { lead: S?.meta?.lead || 'jam', cwd: S?.meta?.cwd || '' }); if (l) console.log(dim('  handoff noted in ' + HANDOFF)); } catch {}
+  const opts = { lead: S?.meta?.lead || 'jam', cwd: S?.meta?.cwd || '', project: S?.project || null };
+  try { const l = handoff.writeOnExit(handoffStart, readBoard(), opts); if (l) console.log(dim('  handoff noted in ' + HANDOFF)); } catch {}
+  try { const f = handoff.stateOnExit(handoffStart, readBoard(), opts); if (f) console.log(dim(`  ${opts.project.name} notes updated in ${f}`)); } catch {}
 }
 start().then(() => { autoHandoff(); if (audioStop) audioStop(); status.stop(); process.exit(0); }, e => { if (audioStop) audioStop(); status.stop(); console.error(e); process.exit(1); });
