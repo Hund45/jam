@@ -158,3 +158,16 @@ test('store: a jam stores its project; lastIn picks the newest jam of a project;
   assert.strictEqual(new Session(b.dir).meta.project.name, 'demo-repo');
   assert.strictEqual(Session.index().length, 3);
 });
+
+test('buildIndex: a moved folder whose name exists twice stays unresolved (no guessing)', () => {
+  const other = mk('more-projects');
+  mk('more-projects', 'demo-game');                                 // a second demo-game somewhere else
+  const notes = mk('notes5');
+  const now = path.join(notes, 'NOW.md');
+  fs.writeFileSync(now, '# NOW\n\n## Handoff log\n');
+  fs.writeFileSync(path.join(notes, 'PROJECT_STATE.md'), `## demo-game prototype\nFolder: ${path.join(TMP, 'gone', 'demo-game')}\n`);
+  const idx = project.buildIndex({ handoffFile: now, sessions: [], env: { JAM_PROJECTS: [PROJECTS, other].join(path.delimiter) }, home: TMP });
+  const game = idx.get('demo-game');
+  assert.ok(game && !game.root, 'no root picked');
+  assert.ok(project.hint(game).includes('folder unknown'));
+});
