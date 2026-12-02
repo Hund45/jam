@@ -53,6 +53,6 @@ How they differ from jam:
 
 ## Side findings for the user (Part 2)
 TouchDesigner/TDMCP (official, 130★) and 8beeeaaat/touchdesigner-mcp (642★); hi-godot/godot-ai (3745★)
-and Coding-Solo/godot-mcp (6815★) for QuakeMZ; local AI on 8 GB: llama.cpp/Ollama with 4-8B Q4 models,
+and Coding-Solo/godot-mcp (6815★) for a Godot game project; local AI on 8 GB: llama.cpp/Ollama with 4-8B Q4 models,
 ComfyUI; kokoro (tiny TTS) and faster-whisper (already used in Relentless Arnold).
 Note: Gemini's star counts for big repos are stale (no gh access); Codex's are verified.

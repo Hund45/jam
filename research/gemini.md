@@ -50,11 +50,11 @@ The name **`jam` clashes heavily** across developer tooling:
 ---
 
 ### Verdict: Build our own on top of local infra
-**Do not use or fork an external project.** Build `jam` natively on top of the existing machine infrastructure (`C:\Users\RMG\memory`).
+**Do not use or fork an external project.** Build `jam` natively on top of the existing machine infrastructure (`~/memory`).
 
 **Why:**
 1. **Windows PTY Reality:** Tools like `initech` and `herdr` are deeply anchored in Unix PTYs and sockets. Porting or wrestling them on Windows is high-friction compared to writing a focused Node/TypeScript controller utilizing `node-pty` (ConPTY) or Windows Terminal CLI splits (`wt.exe`).
-2. **Local Foundation Already Exists:** The user already owns and runs the hardest orchestration primitives in `C:\Users\RMG\memory`:
+2. **Local Foundation Already Exists:** The user already owns and runs the hardest orchestration primitives in `~/memory`:
    - `council.cjs`: Blind multi-AI consensus and scoring.
    - `mailbox.cjs`: Agent IPC messaging and advisory file leases.
    - `usage.cjs`: Real-time quota and limit tracking.

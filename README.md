@@ -163,6 +163,12 @@ An AI whose CLI isn't installed shows as "not installed" in the picker. You only
 npm test
 ```
 
+The repo stays a template: no personal data. `test/privacy.test.cjs` fails when a tracked or new (not ignored)
+file contains a real home-folder path, this machine's user name or git e-mail, or the name of one of your local
+projects (folders next to the jam repo, and repos your `NOW.md` / `PROJECT_STATE.md` point to). It reads all of that
+from your machine at run time, so the test itself names nothing. In examples use `~`, `%USERPROFILE%`, a made-up user
+(`alice`) or a generic project (`demo-repo`). Logs (`*.log`) are ignored.
+
 ## Requirements
 
 Windows 10/11, Node 18+, and at least one of the CLIs above, logged in. The visuals need Windows Terminal.

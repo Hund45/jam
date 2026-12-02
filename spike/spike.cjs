@@ -7,9 +7,9 @@ const CWD = path.join(__dirname, '..', 'trials', 'playground');
 fs.writeFileSync(path.join(CWD, 'note.txt'), 'The secret word is ORBIT.\n');
 
 const BIN = {
-  claude: 'C:/Users/RMG/AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe',
-  codex: 'C:/Users/RMG/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe',
-  agy: 'C:/Users/RMG/AppData/Local/agy/bin/agy.exe',
+  claude: process.env.CLAUDE_BIN || 'claude',
+  codex: process.env.CODEX_BIN || 'codex',
+  agy: process.env.AGY_BIN || 'agy',
 };
 const AGY_SETTINGS = path.join(OUT, 'agy-readonly.json');
 fs.writeFileSync(AGY_SETTINGS, JSON.stringify({ permissions: { allow: ['read_file', 'list_dir', 'command(Get-Content)', 'command(Get-ChildItem)', 'command(rg)', 'command(type)', 'command(dir)', 'command(cat)', 'command(ls)', 'command(Select-String)'] } }));
@@ -21,7 +21,7 @@ function args(ai, resumeId) {
   if (ai === 'codex') return ['exec', ...(resumeId ? ['resume', resumeId] : []), '--json', '--skip-git-repo-check',
     '-c', 'sandbox_mode="read-only"', '-c', 'mcp_servers.tdmcp.enabled=false', '-c', 'mcp_servers.node_repl.enabled=false',
     '-c', 'notify=[]', '-'];
-  if (ai === 'agy') return ['-p', '-', '--output-format', 'stream-json', '--settings', AGY_SETTINGS, '--add-dir', CWD, '--add-dir', 'C:/Users/RMG', '--mode', 'plan',
+  if (ai === 'agy') return ['-p', '-', '--output-format', 'stream-json', '--settings', AGY_SETTINGS, '--add-dir', CWD, '--add-dir', require('os').homedir(), '--mode', 'plan',
     ...(resumeId ? ['--resume', resumeId] : [])];
 }
 

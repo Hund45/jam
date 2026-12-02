@@ -30,7 +30,7 @@ TouchDesigner (one live process): separate containers per agent joined at out1, 
 (one builds, one reviews) — default mode.
 
 ## Builds on existing local infra
-C:\Users\RMG\memory: council.cjs (multi-AI decisions), mailbox.cjs (messages + leases), usage.cjs
+~/memory: council.cjs (multi-AI decisions), mailbox.cjs (messages + leases), usage.cjs
 (limits), NOW.md (manual handoff board).
 
 ## Open questions

@@ -4,7 +4,7 @@ safe for the sake of it. Today is 2026-11-29. Use GitHub (gh CLI if you can run 
 gh api, reading READMEs) and the web. Verify every repo you name actually exists and note stars + last
 activity. Prefer fewer, verified findings over long unverified lists. Mark anything you are unsure of.
 
-Context: read C:\Users\RMG\Desktop\Projects\jam\BRIEF.md (the user's idea, called "jam").
+Context: read BRIEF.md in the jam repo (the user's idea, called "jam").
 
 ## Part 1 — Does jam already exist? (main part)
 Find existing projects that do some or all of this:
