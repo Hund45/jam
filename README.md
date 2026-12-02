@@ -57,6 +57,9 @@ Each jam has a session folder (`~/.jam/sessions/<id>/`) with three shared files:
 - **`live.md`: what is happening right now.** One line per step of every AI: start, status lines, files it starts
   writing, and its `done:` line. On long tasks the AIs read it between steps and build on what the others finished.
 - **`brief.md`: what you decided** (`/decide`, `/propose`). Only you put things here.
+- **Handoff beyond the session.** If you keep a shared notes file for your AIs (`~/memory/NOW.md` with a
+  `## Handoff log` section, or the file in `JAM_HANDOFF_FILE`; `off` disables it), the lead is asked to add a line
+  there when it commits or pushes, and on exit jam adds one itself from the board's finished tasks if nobody did.
 
 **Chains:** a board task that starts with `AFTER <ai>` waits for that AI. jam holds it back and starts it once the
 other AI has finished, meaning its answer has a `done:` line or its board line says `| done`, so nobody spends a turn

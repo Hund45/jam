@@ -52,6 +52,9 @@ const LABS = { plasmalab: { pref: 'vibeLab', names: ['', 'gas colours', 'per-ten
 const labVariant = () => { const L = LABS[PRESETS[status.preset]]; return L ? prefs.get()[L.pref] || 1 : 1; };
 ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
 let S; // Session
+const handoff = require('../lib/handoff.cjs');
+const HANDOFF = handoff.handoffFile();     // a shared NOW.md with a Handoff log, if this machine keeps one
+let handoffStart = null;                   // its state when the session began (lib/handoff.cjs)
 const meta = ai => AIS[ai];
 const actLog = (ai, entry) => { if (S && S.dir) actlog.writer(S.dir)(ai, entry); };   // /log pane feed
 // jam's coordination lines (lead, ratings, chains, resets): dim, AI names in their own colour, status words coloured.
@@ -287,7 +290,7 @@ Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conv
 Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.
 If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.
 While you work with tools, keep the user posted like in your own CLI: before each step write one short plain line of text, e.g. "Checking whether the repo is in sync." or "Found it: the label ignores members; fixing that next." The user sees these live; the final reply still sums it up.
-Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to. Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${ai === S.meta.lead ? handoff.handoffLine(HANDOFF) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to. Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
@@ -989,6 +992,7 @@ async function start() {
     if (r.action === 'resume') S = last;
     else { prefs.set({ selection: r.keys }); S = Session.create(CWD, r.keys); }
   }
+  handoffStart = handoff.snapshot(HANDOFF, readBoard());
   const exp = S.meta.members.filter(m => AIS[m].experimental);
   console.log(`\n  ${bold('jam')} ${dim('· full access · ' + S.meta.cwd)}`);
   console.log(`  ${dim('in:')} ${S.meta.members.map(tag).join(dim(', '))} ${dim('· lead: ' + S.meta.lead + ' · @name, @all, /deep, /debate, /help')}`);
@@ -1053,4 +1057,8 @@ function nextWhileBusy() {
 }
 const lanesIdle = () => new Promise(resolve => { const t = setInterval(() => { if (!lanesBusy()) { clearInterval(t); resolve(); } }, 50); });
 
-start().then(() => { if (audioStop) audioStop(); status.stop(); process.exit(0); }, e => { if (audioStop) audioStop(); status.stop(); console.error(e); process.exit(1); });
+// On exit: if nobody wrote a handoff during the session, jam writes one from the board's finished tasks.
+function autoHandoff() {
+  try { const l = handoff.writeOnExit(handoffStart, readBoard(), { lead: S?.meta?.lead || 'jam', cwd: S?.meta?.cwd || '' }); if (l) console.log(dim('  handoff noted in ' + HANDOFF)); } catch {}
+}
+start().then(() => { autoHandoff(); if (audioStop) audioStop(); status.stop(); process.exit(0); }, e => { if (audioStop) audioStop(); status.stop(); console.error(e); process.exit(1); });
