@@ -10,7 +10,8 @@ const members = ['claude', 'copilot', 'opencode', 'gemini', 'codex'];
 test('builderFor: the lead when it is in the round, else the first addressed member', () => {
   assert.strictEqual(L.builderFor(['claude', 'codex'], 'claude', members), 'claude');
   assert.strictEqual(L.builderFor(['codex', 'claude'], 'claude', members), 'claude', 'order of addressing does not matter');
-  assert.strictEqual(L.builderFor(['codex', 'copilot'], 'claude', members), 'copilot', 'no lead: first in member order');
+  assert.strictEqual(L.builderFor(['codex', 'copilot'], 'claude', members), 'codex', 'no lead: the first one the user addressed (codex review)');
+  assert.strictEqual(L.builderFor(['copilot', 'codex'], 'claude', members), 'copilot');
 });
 
 test('builderFor: nothing to decide with one AI or none', () => {
