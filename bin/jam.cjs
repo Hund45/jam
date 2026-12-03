@@ -684,11 +684,20 @@ function resumeWaiting() {
 
 // One review per batch: the lead's turn ended with new commits -> the next seat in turn with usage left reviews them.
 // tried: reviewers that already failed on a usage limit for this batch (they are skipped; 2026-12-03 fallback).
-async function autoReview(author, from, tried = []) {
+async function autoReview(author, from, tried = [], tests = undefined) {
   if (process.env.JAM_AUTOREVIEW === 'off' || S.meta.members.length < 2 || work?.stopped) return;
   const root = S.project && S.project.root, to = review.head(root);
   const list = review.commits(root, from, to);
   if (!list.length) return;
+  // Verification before opinion (lib/review.cjs): jam runs the project's tests itself, once per batch (a fallback
+  // reviewer gets the same result). A failure becomes an issue for the author, so the push guard holds the push.
+  if (tests === undefined) {
+    tests = await review.runTests(root);
+    if (tests && !tests.ok) {
+      live.append(S.dir, { ai: 'jam', state: `issue → ${author}`, summary: `${tests.cmd} fails after ${to.slice(0, 7)}: ${tests.tail}`, files: [root] });
+      status.log(`  ${rgb([230, 150, 70], '✗')} ${dim(`${tests.cmd} fails after ${author}'s commits: ${tests.tail}`)}`);
+    } else if (tests) status.log(jl(`    ${tests.cmd} passes after ${author}'s commits`));
+  }
   const avail = await usable(S.meta.members.filter(m => m !== author && !tried.includes(m)));
   const family = Object.fromEntries(S.meta.members.map(m => [m, review.familyOf(m, (S.meta.models && S.meta.models[m]) || configModel(m))]));
   const costly = (process.env.JAM_NAMED_ONLY ?? 'copilot').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== 'off');
@@ -700,10 +709,10 @@ async function autoReview(author, from, tried = []) {
     status.log(jl(`    ${list.length} new commit(s), but no other AI with usage left to review them`)); return;
   }
   S.meta.reviewRot = pick.rot; S.saveMeta();
-  const text = review.reviewText({ author, reviewer: pick.ai, root, from, to, list });
+  const text = review.reviewText({ author, reviewer: pick.ai, root, from, to, list, tests });
   const ev = S.add({ kind: 'review', ai: pick.ai, author, text });
   status.log(jl(`    ${pick.ai} reviews ${author}'s ${list.length} new commit(s)`));
-  lane(pick.ai).pending.push({ ev, text: 'review', think: false, images: [], mode: 'quick', review: { author, range: `${from.slice(0, 7)}..${to.slice(0, 7)}`, from, tried } });
+  lane(pick.ai).pending.push({ ev, text: 'review', think: false, images: [], mode: 'quick', review: { author, range: `${from.slice(0, 7)}..${to.slice(0, 7)}`, from, tried, tests } });
   runLane(pick.ai);
 }
 
@@ -742,10 +751,14 @@ async function runLane(ai) {
       if (rv && !(turn && turn.ok && String(turn.text || '').trim()) && turn?.limited && rv.review.from) {
         // out of usage: hand the batch to the next reviewer instead of leaving it unreviewed (2026-12-03)
         status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${ai} is out of usage; the review of ${rv.review.author}'s ${rv.review.range} goes to the next AI`)}`);
-        autoReview(rv.review.author, rv.review.from, [...(rv.review.tried || []), ai]).catch(() => {});
+        autoReview(rv.review.author, rv.review.from, [...(rv.review.tried || []), ai], rv.review.tests ?? null).catch(() => {});
       } else if (rv && !(turn && turn.ok && String(turn.text || '').trim())) {   // never let a missed review look like a clean one
         S.add({ kind: 'reviewfail', ai, author: rv.review.author, range: rv.review.range, why: turn?.cancelled ? 'stopped' : (turn?.error || 'no answer') });
         status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`review of ${rv.review.author}'s ${rv.review.range} did not run (${ai}: ${turn?.cancelled ? 'stopped' : (turn?.error || 'no answer')})`)}`);
+      } else if (rv) {                                               // it ran: did it check anything, or only read?
+        const checked = review.checkedLine(turn.text);
+        S.add({ kind: 'reviewcheck', ai, author: rv.review.author, range: rv.review.range, checked });
+        if (!checked) status.log(dim(`  ${ai}'s review of ${rv.review.range} only read the diff (no "checked:" line)`));
       }
       if (goTurn) {
         goTurn.ends[ai] = Date.now();

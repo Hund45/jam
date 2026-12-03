@@ -78,8 +78,15 @@ building on a version that is gone. `JAM_CLAIMS=off` turns the blocking off.
 - **Auto-review.** When the lead's turn ends with new commits in the jam's project, the next AI in turn (never the
   author, only one with usage left) reviews exactly that diff and writes problems as issue lines in the live notes. One
   review per batch, not per commit; another model family than the author's is preferred, and Copilot reviews only
-  when no other AI is left. A review that fails or finds no reviewer is recorded as "did not run", never as clean.
-  `JAM_AUTOREVIEW=off` turns it off.
+  when no other AI is left. A review that fails or finds no reviewer is recorded as "did not run", never as clean; a
+  reviewer that runs out of usage hands the batch to the next AI. `JAM_AUTOREVIEW=off` turns it off.
+- **Tests first, then the review.** Before the review, jam runs the project's own tests (`npm test` when package.json
+  has a real test script). A failure becomes an issue line for the author, so the push guard holds the push until
+  it is answered. The reviewer gets the result and must check at least one change by running it, reported on a
+  `checked:` line; a review without one is shown as read-only. `JAM_AUTOTEST=off` skips the test run.
+- **Track record.** `/record` shows, per model and across all your jams, how many of its issues turned out real
+  (answered "fixed →") or not ("rejected →"). A model with at least 4 answered issues and under 40% real is skipped
+  as reviewer while another AI can review.
 - **Open issues.** The working bar shows an AI's unanswered issues, and Claude's `git push` is refused while issues raised
   for it are unanswered (`JAM_PUSHGUARD=off` turns that off).
 - **Stalled turns.** An AI that sends nothing at all for 4 minutes (`JAM_STALL_MIN`) has its turn stopped, with a
