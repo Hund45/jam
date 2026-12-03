@@ -698,7 +698,9 @@ function boardHandover(ai, turnOk) {
   if (!W.size) return;
   const r = newRound('board', u.seq);
   for (const a of W.keys()) r.held.add(a);
-  if (turnOk) r.finished[ai] = Date.now();
+  // No finish from the turn itself: only the builder's "| done" on the board releases the others (2026-12-04: the
+  // turn ended while TouchDesigner was down and the task was not done, and codex and copilot started on nothing).
+  void turnOk;
   r.multi = true;
   status.log(jl(`    the board hands work over: ${[...W].map(([a, d]) => `${a} after ${d.join(' and ')}`).join('; ')}`));
 }

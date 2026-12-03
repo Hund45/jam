@@ -35,3 +35,11 @@ test('board lines with a note after the name ("codex (light model): AFTER claude
   assert.deepStrictEqual([...L.waits(b, members)], [['codex', ['claude']], ['copilot', ['codex']]]);
   assert.ok(L.doneOnBoard(b.replace(/panel \| files: none \| doing/, 'panel | files: none | done'), members).has('codex'));
 });
+
+test('doneOnBoard: an old done line does not make an AI done while a new task of its own is open', () => {
+  const b = '- claude: old task | files: a | done\n- claude: Tint knob | files: TD | doing\n- codex (light model): AFTER claude, slider | files: TD | doing';
+  assert.ok(!L.doneOnBoard(b, members).has('claude'));
+  assert.ok(L.doneOnBoard(b.replace('Tint knob | files: TD | doing', 'Tint knob | files: TD | done'), members).has('claude'));
+  const loop = '- claude: effect | files: a | done\n- codex: AFTER claude, panel | files: b | doing\n- claude: AFTER codex, final review | files: none | doing';
+  assert.ok(L.doneOnBoard(loop, members).has('claude'), 'a waiting line of its own does not hold the others');
+});
