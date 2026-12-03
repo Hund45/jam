@@ -327,6 +327,7 @@ function fmt(e) {
   if (e.kind === 'decision') return `[jam] decision accepted by the user: ${e.text}`;
   if (e.kind === 'resume') return `[jam] ${e.deps.join(' and ')} finished (see the live notes and the board). ${e.ai}: your task waited on that; do it now.`;
   if (e.kind === 'review') return e.text;
+  if (e.kind === 'reviewfail') return `[jam] the review of ${e.author}'s commits ${e.range} by ${e.ai} did NOT run (${e.why}): that batch is unreviewed.`;
   if (e.kind === 'lostchange') return `[jam] warning: ${e.file} changed after ${e.owner}'s last edit, but not through a tracked edit (a shell command, a build step, an AI without a pre-edit hook, or the user). ${e.owner}: check that your change is still there.`;
   if (e.kind === 'conflict') return `[jam] warning: ${e.ai} edited ${e.file}, which ${e.claimed ? `${e.owner} was editing in the same turn` : `the board gives to ${e.owner}`}. Check that both changes survived.`;
   return null;
@@ -666,7 +667,7 @@ async function autoReview(author, from) {
   const text = review.reviewText({ author, reviewer: pick.ai, root, from, to, list });
   const ev = S.add({ kind: 'review', ai: pick.ai, author, text });
   status.log(jl(`    ${pick.ai} reviews ${author}'s ${list.length} new commit(s)`));
-  lane(pick.ai).pending.push({ ev, text: 'review', think: false, images: [], mode: 'quick' });
+  lane(pick.ai).pending.push({ ev, text: 'review', think: false, images: [], mode: 'quick', review: { author, range: `${from.slice(0, 7)}..${to.slice(0, 7)}` } });
   runLane(pick.ai);
 }
 
@@ -687,6 +688,7 @@ async function runLane(ai) {
       const goTurn = goRound && mode.startsWith('go') ? goRound : null;   // chains: when this go turn started/ended
       const started = Date.now();
       if (goTurn) goTurn.starts[ai] = started;
+      const rv = batch.find(b => b.review);
       const { r: turn } = await runJob({
         ai, prompt: packetFor(ai, mode), task: last.text, sessionId: S.provider(ai).sessionId,
         effort: batch.every(b => effortFor(ai, b.text, b.think)) ? effortFor(ai, last.text, last.think) : undefined,
@@ -696,11 +698,15 @@ async function runLane(ai) {
           maybeFresh(ai, r.sessionUsage || r.usage);
           S.saveMeta();
           // "pass": nothing new to add. Shown, not stored: later prompts stay free of agreement (and so does /log).
-          if (live.isPass(r.text)) { status.log(`  ${rgb(meta(ai).color, '●')} ${dim(tag(ai) + ' passes (nothing to add)')}`); return; }
+          if (live.isPass(r.text) && !batch.some(b => b.review)) { (S.meta.passes ||= {})[ai] = (S.meta.passes[ai] || 0) + 1; S.saveMeta(); status.log(`  ${rgb(meta(ai).color, '●')} ${dim(tag(ai) + ' passes (nothing to add)')}`); return; }
           S.add({ kind: 'reply', ai, text: r.text, mode: 'quick', replyTo: last.ev.seq });
           printAnswer(ai, r.text);
         },
       }, { handles: w.handles });
+      if (rv && !(turn && turn.ok && String(turn.text || '').trim())) {   // never let a missed review look like a clean one
+        S.add({ kind: 'reviewfail', ai, author: rv.review.author, range: rv.review.range, why: turn?.cancelled ? 'stopped' : (turn?.error || 'no answer') });
+        status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`review of ${rv.review.author}'s ${rv.review.range} did not run (${ai}: ${turn?.cancelled ? 'stopped' : (turn?.error || 'no answer')})`)}`);
+      }
       if (goTurn) {
         goTurn.ends[ai] = Date.now();
         // Only a turn that really finished releases the AIs waiting for it; a stopped or broken-off one says so.
@@ -992,6 +998,8 @@ async function handle(line) {
           console.log(`  ${tag(ai).padEnd(8)} ${bold(fmtK(real(t)))} ${dim(`· ${fmtK(Math.max(0, t.in - t.cached))} new in · ${fmtK(t.out)} out · ${t.turns} turns · plus ${fmtK(t.cached)} cached re-reads (cheap)`)}`
             + (t.recent?.length ? dim(`\n           last turns, new/total in: ${t.recent.map(x => `${fmtK(Math.max(0, x.in - x.cached))}/${fmtK(x.in)}`).join('  ')}`) : ''));
         console.log(dim('  counted: new input + output. Cached = the same context re-read on every tool call.'));
+        const ps = Object.entries(S.meta.passes || {}).filter(([, n]) => n);
+        if (ps.length) console.log(dim(`  passes (shown, not stored): ${ps.map(([a, n]) => `${a} ${n}`).join(' · ')}`));
         // what each seat's corrections changed (live notes: "issue →" lines and their "fixed →" / "rejected →" answers)
         const sc = live.issueScore(live.readFrom(live.liveFile(S.dir), 0).text);
         const rows = Object.entries(sc).filter(([ai]) => AIS[ai]);
