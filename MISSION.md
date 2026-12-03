@@ -32,7 +32,7 @@ split the work and say what they really think, and what they learn outlasts the 
 | 4 | Safe parallel editing: one editor per file, lost changes reported | partial: claims and the lost-change check for all; blocking before the edit for Claude only (Copilot can block, not wired yet; OpenCode has deny rules, not synced with claims) |
 | 5 | Project memory: project per jam, `jam r` per project, notes and handoff updated | done |
 | 6 | True numbers: models and token use as reported by each CLI, "unknown" instead of a wrong value | partial: per-turn model labels are configured values for some seats; OpenCode reports no tokens for turns without tools |
-| 7 | Low friction: changes to jam apply without a restart; only relevant AIs answer | partial: pass replies are not stored, Copilot answers only when named or tasked, one auto-review per batch of commits; changes still need a restart |
+| 7 | Low friction: changes to jam apply without a restart; only relevant AIs answer | partial: pass replies are not stored, Copilot answers only when named or tasked, one auto-review per batch of commits; hooks (guard, claims, issues) run from disk and apply on save, everything in the jam process (reviewer choice, bar, pass filter) still needs a restart |
 | 8 | Anyone can install it: clean template, optional notes system, `jam --doctor` | partial: works without the notes system; no onboarding yet |
 
 ## Not goals

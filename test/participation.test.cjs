@@ -106,4 +106,6 @@ test('push guard: git push refused while issues for the pusher are open', () => 
   fs.appendFileSync(f, '10:01:00 claude fixed -> opencode: lock released\n');
   assert.strictEqual(guard.pushBlock('git push', env), '');
   fs.rmSync(f, { force: true });
+  assert.match(guard.pushBlock('git push', env), /could not be read/);            // jam running, notes unreadable: refuse
+  assert.strictEqual(guard.pushBlock('git push', { JAM_AI: 'claude' }), '');       // no jam: no guard
 });
