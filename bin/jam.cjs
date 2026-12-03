@@ -372,7 +372,17 @@ const turnSays = {}, turnCalls = {}, turnCmds = {};
 function tally(ai) {
   const n = turnSays[ai]?.length || 0, c = turnCalls[ai] || 0, k = turnCmds[ai] || 0;
   const plural = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
-  return [n && plural(n, 'update'), c && plural(c, 'call'), k > c && plural(k, 'command')].filter(Boolean).join(' · ');
+  const open = Object.values(openFor(ai)).reduce((a, b) => a + b, 0);
+  return [n && plural(n, 'update'), c && plural(c, 'call'), k > c && plural(k, 'command'), open && `${open} open issue${open > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+}
+// Issues raised for an AI and not answered yet (live notes), re-read only when live.md changed size.
+let openCache = { size: -1, text: '' };
+function openFor(ai) {
+  if (!S || S.meta.members.length < 2) return {};
+  const f = live.liveFile(S.dir); let size = -1;
+  try { size = fs.statSync(f).size; } catch { return {}; }
+  if (size !== openCache.size) openCache = { size, text: live.readFrom(f, 0).text };
+  return live.openIssues(openCache.text, ai);
 }
 const sayBlock = (ai, says) => says.map(s => `   ${rgb(meta(ai).color, '▸')} ${dim(s)}`).join('\n');
 
@@ -661,8 +671,13 @@ async function autoReview(author, from) {
   const list = review.commits(root, from, to);
   if (!list.length) return;
   const avail = await usable(S.meta.members.filter(m => m !== author));
-  const pick = review.pickReviewer(S.meta.members, author, avail, S.meta.reviewRot ?? -1);
-  if (!pick.ai) { status.log(jl(`    ${list.length} new commit(s), but no other AI with usage left to review them`)); return; }
+  const family = Object.fromEntries(S.meta.members.map(m => [m, review.familyOf(m, (S.meta.models && S.meta.models[m]) || configModel(m))]));
+  const costly = (process.env.JAM_NAMED_ONLY ?? 'copilot').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== 'off');
+  const pick = review.pickReviewer(S.meta.members, author, avail, typeof S.meta.reviewRot === 'string' ? S.meta.reviewRot : null, { family, costly });
+  if (!pick.ai) {                                                   // durable: an unreviewed batch must not look clean
+    S.add({ kind: 'reviewfail', ai: 'nobody', author, range: `${from.slice(0, 7)}..${to.slice(0, 7)}`, why: 'no other AI with usage left' });
+    status.log(jl(`    ${list.length} new commit(s), but no other AI with usage left to review them`)); return;
+  }
   S.meta.reviewRot = pick.rot; S.saveMeta();
   const text = review.reviewText({ author, reviewer: pick.ai, root, from, to, list });
   const ev = S.add({ kind: 'review', ai: pick.ai, author, text });

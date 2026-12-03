@@ -9,8 +9,9 @@ split the work and say what they really think, and what they learn outlasts the 
    conversation on top; it never replaces an AI's setup or speaks for it.
 2. **You decide.** AIs recommend, disagree and flag risks; a decision exists once you accept it. Actions that happen
    once (commit, push, release, sending) belong to one lead.
-3. **Honest over agreeable.** An AI that only agrees replies "pass", which jam shows but does not store. Judgment questions get a blind round
-   (`/deep`): answers are given before anyone sees the others, because reading the others first pulls answers together.
+3. **Honest over agreeable.** An AI that only agrees replies "pass", which jam shows but does not store. Judgment questions should get a blind round
+   (`/deep`: answers are given before anyone sees the others, because reading the others first pulls answers together);
+   today you start it yourself, it is not yet automatic (goal 3).
    Disagreement, corrections and "I was wrong" are part of the work, not noise.
 4. **Cooperative, not colliding.** Work is split on the board, a file has one editor at a time, and lost changes are
    reported. The lighter models review and test; the strongest one does the multi-file work.
@@ -18,7 +19,8 @@ split the work and say what they really think, and what they learn outlasts the 
 6. **Memory beyond the session.** A jam knows its project; finished work reaches the project's notes and the handoff,
    so the next jam (or another AI alone) picks up where this one ended.
 7. **Yours and private.** Runs locally; the repo stays a template with no personal data (`test/privacy.test.cjs`).
-   Seats on free models may train on what they read: you choose who is in.
+   Seats on free models may train on what they read, and every seat reads the whole shared context (board, live notes,
+   paths, file contents; `/deep` sends the frozen packet to all): while a free seat is in, keep secrets out of the jam.
 
 ## Goals (checkable)
 
@@ -42,7 +44,10 @@ split the work and say what they really think, and what they learn outlasts the 
 
 ## How we know we're on track
 
-- Bugs found by one AI in another's work, and fixed: more is better.
-- Corrections that changed something: each seat's issues raised, fixed and rejected (`/tokens`, from the live notes). A seat whose issues are never acted on is either redundant or being ignored; both are worth knowing. Agreement is not counted.
+- Bugs found by one AI in another's work, and fixed: more is better, read against reviews that ran and reviews that did
+  not run (`reviewfail` events). Zero findings from reviews that ran is data, not failure; zero reviews is a gap.
+- Corrections that changed something: each seat's issues raised, fixed and rejected (`/tokens`, from the live notes). A seat whose issues are never acted on is either redundant or being ignored; both are worth knowing. Agreement is not counted. Volume is not the goal either: many trivial issues, or a lead that rejects everything, show
+  up as a low fixed share.
+- A jam where every seat only agreed with the lead on every question: a warning sign, not a success.
 - Edits lost or overwritten between AIs: zero.
 - What the user had to do by hand that jam could have done (restarts, copying, re-explaining): fewer is better.

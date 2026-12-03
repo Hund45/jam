@@ -6,3 +6,8 @@ research/.codex-log.txt
 trials/
 shader/jam-glow.live-*.hlsl
 *.log
+# local debugging scratch (console-window hunt)
+tools/catch-flash.ps1
+tools/runhidden.cjs
+tools/trace-procs.ps1
+tools/watch-windows.ps1

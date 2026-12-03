@@ -77,7 +77,11 @@ building on a version that is gone. `JAM_CLAIMS=off` turns the blocking off.
   dim line for it and does not store it, so later prompts don't carry agreement.
 - **Auto-review.** When the lead's turn ends with new commits in the jam's project, the next AI in turn (never the
   author, only one with usage left) reviews exactly that diff and writes problems as issue lines in the live notes. One
-  review per batch, not per commit. `JAM_AUTOREVIEW=off` turns it off.
+  review per batch, not per commit; another model family than the author's is preferred, and Copilot reviews only
+  when no other AI is left. A review that fails or finds no reviewer is recorded as "did not run", never as clean.
+  `JAM_AUTOREVIEW=off` turns it off.
+- **Open issues.** The working bar shows an AI's unanswered issues, and Claude's `git push` is refused while issues raised
+  for it are unanswered (`JAM_PUSHGUARD=off` turns that off).
 - **Score.** The AI an issue was raised for answers it with `fixed → <who>: …` or `rejected → <who>: …`; `/tokens`
   shows each AI's issues raised, fixed, rejected and unanswered. Agreement is not counted (see `MISSION.md`).
 

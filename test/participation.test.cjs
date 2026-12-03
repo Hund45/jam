@@ -26,9 +26,10 @@ const fs = require('fs'), os = require('os'), path = require('path');
 
 test('pickReviewer: never the author, only seats with usage, in turn', () => {
   const m = ['claude', 'codex', 'opencode', 'copilot'];
-  assert.deepStrictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode']), { ai: 'codex', rot: 0 });
-  assert.deepStrictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode'], 0), { ai: 'opencode', rot: 1 });
-  assert.deepStrictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode'], 1), { ai: 'codex', rot: 0 });
+  assert.deepStrictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode']), { ai: 'codex', rot: 'codex' });
+  assert.deepStrictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode'], 'codex'), { ai: 'opencode', rot: 'opencode' });
+  assert.deepStrictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode'], 'opencode'), { ai: 'codex', rot: 'codex' });
+  assert.deepStrictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode'], 3), { ai: 'codex', rot: 'codex' });   // old numeric rot
   assert.strictEqual(review.pickReviewer(m, 'claude', ['claude']).ai, null);
   assert.strictEqual(review.pickReviewer(['claude'], 'claude', ['claude']).ai, null);
 });
@@ -66,4 +67,43 @@ test('answering: copilot only when named, tasked on the board, lead, or on go', 
   assert.deepStrictEqual(live.answering(m, { text: 'hi', lead: 'copilot' }), m);
   assert.deepStrictEqual(live.answering(['copilot'], { text: 'hi' }), ['copilot']);
   assert.deepStrictEqual(live.answering(m, { text: 'hi', namedOnly: [] }), m);
+});
+
+test('pickReviewer: costly seats only as a last resort, another model family first', () => {
+  const m = ['claude', 'copilot', 'opencode', 'gemini'];
+  const family = { claude: 'anthropic', copilot: 'anthropic', opencode: 'deepseek', gemini: 'google' };
+  assert.strictEqual(review.pickReviewer(m, 'claude', ['copilot', 'opencode'], null, { costly: ['copilot'] }).ai, 'opencode');
+  assert.strictEqual(review.pickReviewer(m, 'claude', ['copilot'], null, { costly: ['copilot'] }).ai, 'copilot');
+  assert.strictEqual(review.pickReviewer(['claude', 'codex2', 'opencode'], 'claude', ['codex2', 'opencode'], null, { family: { claude: 'anthropic', codex2: 'anthropic', opencode: 'deepseek' } }).ai, 'opencode');
+  assert.strictEqual(review.pickReviewer(m, 'claude', ['opencode', 'gemini'], 'opencode', { family }).ai, 'gemini');
+  assert.strictEqual(review.familyOf('copilot', 'gpt-6-luna'), 'openai');
+  assert.strictEqual(review.familyOf('copilot', 'claude-sonnet-5-5'), 'anthropic');
+  assert.strictEqual(review.familyOf('opencode', 'opencode/deepseek-v4.1-flash-free'), 'deepseek');
+  assert.strictEqual(review.familyOf('claude', ''), 'anthropic');
+});
+
+test('openIssues: issues for a seat minus its fixed / rejected answers, per raiser', () => {
+  const notes = [
+    '10:00:00 codex issue → claude: a', '10:00:01 codex issue → claude: b', '10:00:02 opencode issue -> claude: c',
+    '10:00:03 claude fixed → codex: a', '10:00:04 claude rejected -> opencode: c', '10:00:05 codex issue → all: d',
+    '10:00:06 claude issue → codex: e',
+  ].join('\n');
+  assert.deepStrictEqual(live.openIssues(notes, 'claude'), { codex: 1 });
+  assert.deepStrictEqual(live.openIssues(notes, 'codex'), { claude: 1 });
+  assert.deepStrictEqual(live.openIssues(notes, 'opencode'), {});
+});
+
+test('push guard: git push refused while issues for the pusher are open', () => {
+  const guard = require('../lib/guard.cjs');
+  const f = path.join(os.tmpdir(), `jam-live-${process.pid}.md`);
+  fs.writeFileSync(f, '10:00:00 opencode issue -> claude: lock leaks\n');
+  const env = { JAM_LIVE: f, JAM_AI: 'claude' };
+  assert.ok(guard.isPush('git push origin main') && guard.isPush('cd x && git -C y push') && !guard.isPush('git status'));
+  assert.match(guard.pushBlock('git push', env), /1 from opencode/);
+  assert.strictEqual(guard.pushBlock('git commit -m push', env), '');
+  assert.strictEqual(guard.pushBlock('git push', { ...env, JAM_PUSHGUARD: 'off' }), '');
+  assert.strictEqual(guard.pushBlock('git push', { ...env, JAM_AI: 'opencode' }), '');
+  fs.appendFileSync(f, '10:01:00 claude fixed -> opencode: lock released\n');
+  assert.strictEqual(guard.pushBlock('git push', env), '');
+  fs.rmSync(f, { force: true });
 });
