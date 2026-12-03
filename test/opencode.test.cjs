@@ -48,3 +48,10 @@ test('seat and model: listed as OpenCode; JAM_OPENCODE_MODEL wins, else a model 
   assert.ok(configModel('opencode').length > 0);
   if (old !== undefined) process.env.JAM_OPENCODE_MODEL = old;
 });
+
+test('opencode runs with its own private server (--standalone) and still resumes its session', () => {
+  const { _argv } = require('../lib/adapters.cjs');
+  const a = _argv('opencode', { sessionId: 'ses_x', cwd: '.' });
+  assert.ok(a.includes('--standalone'));
+  assert.deepStrictEqual(a.slice(a.indexOf('--session'), a.indexOf('--session') + 2), ['--session', 'ses_x']);
+});
