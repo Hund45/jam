@@ -96,3 +96,15 @@ test('a busy lock fails instead of running unlocked, and never removes the live 
   assert.strictEqual(claims.locked(dir, () => 7, { wait: 200, stale: 0 }), 7, 'a stale lock is taken over');
   assert.ok(!fs.existsSync(lock), 'own lock removed after');
 });
+
+test('rebaseline: when git moved HEAD in a turn, files git rewrote are not lost changes - not now, not later (2026-12-03)', () => {
+  const s = session();
+  const F = s.f('mine.js');
+  fs.writeFileSync(F, 'v1');
+  claims.afterTurn(s.dir, 'claude', [F], { cwd: s.work });
+  fs.writeFileSync(F, 'v2 from a rebase');                        // claude's own rebase, no tracked edit
+  assert.deepStrictEqual(claims.afterTurn(s.dir, 'claude', [], { cwd: s.work, rebaseline: true }), []);
+  assert.deepStrictEqual(claims.afterTurn(s.dir, 'copilot', [], { cwd: s.work }), [], 'the next AI is not warned either');
+  fs.writeFileSync(F, 'v3 by a shell command');
+  assert.strictEqual(claims.afterTurn(s.dir, 'copilot', [], { cwd: s.work }).length, 1, 'later real changes are still caught');
+});

@@ -419,7 +419,7 @@ async function runJob(j, { hold = false, handles }) {
   if (logLive) try { fs.writeFileSync(liveF + '.' + j.ai + '.seen', String(liveAt)); } catch {}
   const t0 = Date.now(), rawSt = {};
   actLog(j.ai, { k: 'start', text: j.task ? String(j.task).replace(/\s+/g, ' ').slice(0, 200) : (j.effort ? `effort ${j.effort}` : '') });
-  const headBefore = j.ai === S.meta.lead && S.project ? review.head(S.project.root) : '';   // auto-review: the lead's commits
+  const headBefore = S.project ? review.head(S.project.root) : '';   // auto-review (lead's commits) + lost-change rebaseline
   const tot = S.provider(j.ai).usageTotal;                       // codex: session totals after its last turn
   let rawSeen = false, stalled = false;                          // stall: the CLI sent nothing at all since the turn began
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images,
@@ -473,7 +473,7 @@ async function runJob(j, { hold = false, handles }) {
   // AI's own edits are recorded and its claims end with its turn.
   try {
     const busy = Object.entries(lanes).filter(([a, l]) => l.busy && a !== j.ai).map(([a]) => a);
-    for (const c of claims.afterTurn(S.dir, j.ai, [...edited], { cwd: S.meta.cwd, busy })) {
+    for (const c of claims.afterTurn(S.dir, j.ai, [...edited], { cwd: S.meta.cwd, busy, rebaseline: !!headBefore && review.head(S.project.root) !== headBefore })) {
       status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${path.basename(c.file)} changed after ${c.owner}'s last edit, without a tracked edit`)}`);
       S.add({ kind: 'lostchange', file: c.file, owner: c.owner, ai: j.ai });
     }
@@ -481,7 +481,7 @@ async function runJob(j, { hold = false, handles }) {
     status.log(dim(`  lost-change check and edit tracking skipped this turn: ${e.message}`));
     S.add({ kind: 'lostchange-error', ai: j.ai, error: e.message });
   }
-  if (headBefore && r.ok) autoReview(j.ai, headBefore).catch(() => {});
+  if (headBefore && r.ok && j.ai === S.meta.lead) autoReview(j.ai, headBefore).catch(() => {});
   if (r.sessionUsage && r.sessionId) S.provider(j.ai).usageTotal = { id: r.sessionId, ...r.sessionUsage };
   actLog(j.ai, { k: 'end', ms: Date.now() - t0, ok: r.ok, cancelled: !!r.cancelled, usage: r.usage, calls: turnCalls[j.ai] || 0 });
   // Issues from here on go into its next prompt. Claude's hook already delivered what it read mid-turn (its mark),
@@ -682,12 +682,13 @@ function resumeWaiting() {
 }
 
 // One review per batch: the lead's turn ended with new commits -> the next seat in turn with usage left reviews them.
-async function autoReview(author, from) {
+// tried: reviewers that already failed on a usage limit for this batch (they are skipped; 2026-12-03 fallback).
+async function autoReview(author, from, tried = []) {
   if (process.env.JAM_AUTOREVIEW === 'off' || S.meta.members.length < 2 || work?.stopped) return;
   const root = S.project && S.project.root, to = review.head(root);
   const list = review.commits(root, from, to);
   if (!list.length) return;
-  const avail = await usable(S.meta.members.filter(m => m !== author));
+  const avail = await usable(S.meta.members.filter(m => m !== author && !tried.includes(m)));
   const family = Object.fromEntries(S.meta.members.map(m => [m, review.familyOf(m, (S.meta.models && S.meta.models[m]) || configModel(m))]));
   const costly = (process.env.JAM_NAMED_ONLY ?? 'copilot').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== 'off');
   const pick = review.pickReviewer(S.meta.members, author, avail, typeof S.meta.reviewRot === 'string' ? S.meta.reviewRot : null, { family, costly });
@@ -699,7 +700,7 @@ async function autoReview(author, from) {
   const text = review.reviewText({ author, reviewer: pick.ai, root, from, to, list });
   const ev = S.add({ kind: 'review', ai: pick.ai, author, text });
   status.log(jl(`    ${pick.ai} reviews ${author}'s ${list.length} new commit(s)`));
-  lane(pick.ai).pending.push({ ev, text: 'review', think: false, images: [], mode: 'quick', review: { author, range: `${from.slice(0, 7)}..${to.slice(0, 7)}` } });
+  lane(pick.ai).pending.push({ ev, text: 'review', think: false, images: [], mode: 'quick', review: { author, range: `${from.slice(0, 7)}..${to.slice(0, 7)}`, from, tried } });
   runLane(pick.ai);
 }
 
@@ -735,14 +736,24 @@ async function runLane(ai) {
           printAnswer(ai, r.text);
         },
       }, { handles: w.handles });
-      if (rv && !(turn && turn.ok && String(turn.text || '').trim())) {   // never let a missed review look like a clean one
+      if (rv && !(turn && turn.ok && String(turn.text || '').trim()) && turn?.limited && rv.review.from) {
+        // out of usage: hand the batch to the next reviewer instead of leaving it unreviewed (2026-12-03)
+        status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${ai} is out of usage; the review of ${rv.review.author}'s ${rv.review.range} goes to the next AI`)}`);
+        autoReview(rv.review.author, rv.review.from, [...(rv.review.tried || []), ai]).catch(() => {});
+      } else if (rv && !(turn && turn.ok && String(turn.text || '').trim())) {   // never let a missed review look like a clean one
         S.add({ kind: 'reviewfail', ai, author: rv.review.author, range: rv.review.range, why: turn?.cancelled ? 'stopped' : (turn?.error || 'no answer') });
         status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`review of ${rv.review.author}'s ${rv.review.range} did not run (${ai}: ${turn?.cancelled ? 'stopped' : (turn?.error || 'no answer')})`)}`);
       }
       if (goTurn) {
         goTurn.ends[ai] = Date.now();
         // Only a turn that really finished releases the AIs waiting for it; a stopped or broken-off one says so.
-        if (live.finishedTurn(turn)) { if (!(goTurn.finished[ai] >= started)) goTurn.finished[ai] = goTurn.ends[ai]; }   // already counted via its board line
+        if (live.finishedTurn(turn)) {
+          if (!(goTurn.finished[ai] >= started)) goTurn.finished[ai] = goTurn.ends[ai];   // already counted via its board line
+          // its done: line closes its board line too (2026-12-03: AIs said done in chat only, and the open line kept
+          // blocking edits and holding AFTER chains until someone fixed the board by hand)
+          const b0 = readBoard(), b1 = live.markDone(b0, ai, S.meta.members);
+          if (b1 !== b0) { try { fs.writeFileSync(boardFile(), b1 + '\n'); status.log(jl(`    ${ai}'s board line marked done`)); } catch {} }
+        }
         else {
           const board = readBoard(), waiting = [...live.waits(board, S.meta.members)].filter(([a, deps]) => deps.includes(ai) && !live.doneOnBoard(board, S.meta.members).has(ai)).map(([a]) => a);
           if (waiting.length) status.log(jl(`    ${ai} stopped without finishing; ${waiting.join(', ')} stay${waiting.length > 1 ? '' : 's'} held (a "| done" on its board line releases ${waiting.length > 1 ? 'them' : 'it'})`));

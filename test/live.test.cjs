@@ -174,3 +174,17 @@ assert.ok(!fb.includes('- claude: t3 | files: x | done'));
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('live ok');
+
+// A finished go turn closes the AI's first open board line whose AFTER deps are done (2026-12-03)
+{
+  const ms = ['claude', 'copilot', 'opencode'];
+  const bd = '- claude: fix x | files: a.cjs | doing\n- copilot: AFTER claude, review | files: none | doing\n- claude: AFTER copilot, commit | files: none | doing';
+  const b1 = L.markDone(bd, 'claude', ms);
+  assert.ok(b1.split('\n')[0].endsWith('| done') && b1.split('\n')[2].endsWith('| doing'), 'first line only; AFTER copilot stays open');
+  assert.strictEqual(L.markDone(b1, 'claude', ms), b1, 'nothing more for claude until copilot is done');
+  const b2 = L.markDone(b1, 'copilot', ms);
+  assert.ok(b2.split('\n')[1].endsWith('| done'));
+  assert.ok(L.markDone(b2, 'claude', ms).split('\n')[2].endsWith('| done'), 'now the commit line closes');
+  assert.strictEqual(L.markDone('- opencode: no task | files: none', 'opencode', ms), '- opencode: no task | files: none | done', 'a line without a status gets one');
+  assert.strictEqual(L.markDone(bd, 'opencode', ms), bd, 'no line: unchanged');
+}
