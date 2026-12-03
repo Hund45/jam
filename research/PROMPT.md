@@ -17,10 +17,4 @@ For each: what it does, how close it is to jam (0-100%), what it does better tha
 Windows support. Also: does the name "jam" clash with something well-known in this space (npm/GitHub)?
 End Part 1 with a verdict: use X / fork X / build our own on top of the local infra, and why.
 
-## Part 2 — The GitHub explosion since AI (shorter)
-What kinds of software have exploded on GitHub since ~2023 because of AI? Give the big categories with
-2-4 standout verified repos each. Then single out what is most relevant for THIS user: TouchDesigner /
-creative coding / real-time visuals, AI agent tooling and multi-agent orchestration, local AI on an
-RTX 2070 SUPER 8GB, game dev (Godot). Note anything surprising or underrated.
 
-Format: Markdown, max ~1200 words, headings Part 1 / Part 2, links for every repo.
