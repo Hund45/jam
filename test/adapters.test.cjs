@@ -74,6 +74,19 @@ assert.strictEqual(A._geminiTmp.size, 0);
   A._dropGeminiTmp();
   assert.ok(!fs.existsSync(f2) && A._geminiTmp.size === 0);
 }
+// Copilot gets the prompt as a -p argument too: a long one goes through a file (spawn ENAMETOOLONG, 2026-12-03).
+{
+  const big = 'z'.repeat(40000);
+  const cargs = A._argv('copilot', { cwd: CWD, prompt: big });
+  const p = cargs[cargs.indexOf('-p') + 1];
+  assert.ok(p.length < 1000 && /jam-copilot-/.test(p), 'copilot gets a short pointer to the file');
+  const f = [...A._geminiTmp][0];
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), big);
+  A._dropGeminiTmp();
+  const s = A._argv('copilot', { cwd: CWD, prompt: 'hi' });
+  assert.strictEqual(s[s.indexOf('-p') + 1], 'hi', 'short prompt inline');
+  assert.strictEqual(A._geminiTmp.size, 0);
+}
 for (const t of ['rate_limit_error', 'Rate-limit hit', 'usage_limit_reached']) assert.ok(A._looksLimited(t), t);
 
 // Deny lists for the AIs without Claude's hook (2026-12-03): enforced by the CLI, switchable with JAM_GUARD=off.
