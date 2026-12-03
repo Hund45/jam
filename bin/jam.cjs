@@ -13,6 +13,7 @@ const actlog = require('../lib/actlog.cjs');
 const project = require('../lib/project.cjs');
 const claims = require('../lib/claims.cjs');
 const review = require('../lib/review.cjs');
+const record = require('../lib/record.cjs');
 const models = require('../lib/models.cjs');
 const { freshReason, agreedPrompt, parseAgreed, addAgreed } = live;
 const ui = require('../lib/ui.cjs');
@@ -54,7 +55,7 @@ status.preset = PRESETS.indexOf(prefs.get().vibePreset); if (status.preset < 0) 
 // Lab looks: experiments on a reference look, picked with /vibe <lab> 1-3 (LAB_VARIANT in the live shader).
 const LABS = { plasmalab: { pref: 'vibeLab', names: ['', 'gas colours', 'per-tentacle tint', 'heat'] }, alienlab: { pref: 'vibeAlienLab', names: ['', 'wet gloss', 'light through the skin', 'gloss + light through the skin', '3 + soft self-shadows', '4 + wet clearcoat reflections'] }, bloomlab: { pref: 'vibeBloomLab', names: ['', 'glass orbs', 'pearl', 'hit flare', 'colours by part', 'glass + flare + colours'] } };
 const labVariant = () => { const L = LABS[PRESETS[status.preset]]; return L ? prefs.get()[L.pref] || 1 : 1; };
-ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'bloomlab 1', 'bloomlab 2', 'bloomlab 3', 'bloomlab 4', 'bloomlab 5', 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
+ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'bloomlab 1', 'bloomlab 2', 'bloomlab 3', 'bloomlab 4', 'bloomlab 5', 'next', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/record': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
 let S; // Session
 const handoff = require('../lib/handoff.cjs');
 const HANDOFF = handoff.handoffFile();     // a shared NOW.md with a Handoff log, if this machine keeps one
@@ -278,7 +279,7 @@ In the conversation:
   /decide <text>          record a decision (goes into brief.md, every AI sees it)
   /propose                lead AI suggests decisions; you pick which to accept
   /log                    live feed of every command, tool call and result in a pane on the right (again: close)
-  /brief                  show the brief · /tokens token use per AI · /help · /quit
+  /brief                  show the brief · /tokens token use per AI · /record how real each model's issues were · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to what your speakers play · /vibe device <input> picks an input (remembered; "speakers" resets)
   /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring|alien|plasma|plasmalab [1-3]|alienlab [1-5]|bloomlab [1-5]   pick the glow's look · /vibe next cycles (saved)
@@ -691,7 +692,9 @@ async function autoReview(author, from, tried = []) {
   const avail = await usable(S.meta.members.filter(m => m !== author && !tried.includes(m)));
   const family = Object.fromEntries(S.meta.members.map(m => [m, review.familyOf(m, (S.meta.models && S.meta.models[m]) || configModel(m))]));
   const costly = (process.env.JAM_NAMED_ONLY ?? 'copilot').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== 'off');
-  const pick = review.pickReviewer(S.meta.members, author, avail, typeof S.meta.reviewRot === 'string' ? S.meta.reviewRot : null, { family, costly });
+  let skip = [];                                                    // seats whose model's issues were mostly rejected (lib/record.cjs)
+  try { skip = record.poorSeats(S.meta.models || {}); } catch {}
+  const pick = review.pickReviewer(S.meta.members, author, avail, typeof S.meta.reviewRot === 'string' ? S.meta.reviewRot : null, { family, costly, skip });
   if (!pick.ai) {                                                   // durable: an unreviewed batch must not look clean
     S.add({ kind: 'reviewfail', ai: 'nobody', author, range: `${from.slice(0, 7)}..${to.slice(0, 7)}`, why: 'no other AI with usage left' });
     status.log(jl(`    ${list.length} new commit(s), but no other AI with usage left to review them`)); return;
@@ -1050,6 +1053,15 @@ async function handle(line) {
           console.log(dim('  issues raised · fixed · rejected · unanswered'));
           for (const [ai, x] of rows) console.log(`  ${tag(ai).padEnd(8)} ${bold(String(x.raised))} ${dim(`· ${x.fixed} fixed · ${x.rejected} rejected · ${Math.max(0, x.raised - x.fixed - x.rejected)} unanswered`)}`);
         }
+        return true;
+      }
+      case '/record': {                                             // track record across all jams (lib/record.cjs)
+        const rows = record.report();
+        if (!rows.length) { console.log(dim('  no answered issues yet: the record fills as issues get "fixed →" / "rejected →" answers')); return true; }
+        console.log(dim(`  issues per model, all jams: real = fixed / (fixed + rejected). Under ${record.MIN_ANSWERED} answered: too early to tell.`));
+        for (const r of rows) console.log(`  ${(r.enough ? bold : dim)(String(r.real ?? '–').padStart(3) + '%')} ${r.model} ${dim(`· ${r.fixed} fixed · ${r.rejected} rejected · ${r.unanswered} unanswered · ${r.sessions} jam${r.sessions > 1 ? 's' : ''}`)}`);
+        const poor = record.poorSeats(S.meta.models || {});
+        if (poor.length) console.log(dim(`  skipped as reviewer while others are free: ${poor.join(', ')}`));
         return true;
       }
       case '/decide': if (!arg) console.log(dim('  /decide <text>')); else { S.decide(arg); console.log(dim('  recorded in brief.md')); } return true;
