@@ -49,6 +49,13 @@ test('checkedLine finds what the reviewer ran; a read-only review has none', () 
   assert.strictEqual(R.checkedLine('No issues found.\ndone: reviewed a9f19fc'), '');
 });
 
+test('ranSomething: a checked: line must name something that ran, not only reading', () => {
+  for (const s of ['ran npm test (65/65)', 'node -e probe on a/b paths', 'executed `git check-ignore x`', 'tried the edge case with an empty home', 'npm test passes'])
+    assert.ok(R.ranSomething(s), s);
+  for (const s of ['compared both path definitions', 'read the diff carefully', 'looked at the regex', ''])
+    assert.ok(!R.ranSomething(s), s);
+});
+
 test('a failing-tests line from jam is an open issue for the author until answered', () => {
   const t = '15:00:00 jam issue → claude: npm test fails after b6a6b81: not ok 2 [C:/p]\n';
   assert.deepStrictEqual(L.openIssues(t, 'claude'), { jam: 1 });

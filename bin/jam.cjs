@@ -342,14 +342,22 @@ function issueBlock(ai) {
   const lines = live.issuesFor(text, ai);
   return lines.length ? `--- issues raised for you in the live notes ---\n${lines.join('\n')}\n` : '';
 }
+// The lead splits a go round: it sees who has usage left (last checks from usable()), so it does not hand work to an
+// AI at 3% (2026-12-03: Gemini was planned in while it was out until Tuesday).
+const usageSeen = {};
+function usageBlock(ai, mode) {
+  if (ai !== S.meta.lead || !String(mode || '').startsWith('go')) return '';
+  const rows = S.meta.members.filter(a => usageSeen[a]).map(a => `${a} ${usageSeen[a].go ? 'ok' : 'OUT'}${usageSeen[a].line ? ` (${String(usageSeen[a].line).replace(/\s+/g, ' ').trim().slice(0, 80)})` : ''}`);
+  return rows.length ? `--- usage (give no task to an AI that is OUT; light tasks to one that is low) ---\n${rows.join(' · ')}\n` : '';
+}
 function packetFor(ai, mode) {
   const p = S.provider(ai);
   const rel = S.events.filter(e => e.seq > p.lastSeq && !(e.kind === 'reply' && e.ai === ai) && fmt(e));
   if (!p.sessionId) {
     const recent = S.events.filter(e => fmt(e)).slice(-15);          // fresh session: brief + the last 15 messages
-    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n${boardBlock()}${issueBlock(ai)}--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
+    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n${boardBlock()}${usageBlock(ai, mode)}${issueBlock(ai)}--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
   }
-  return `${framing(ai, mode)}\n${boardBlock()}${issueBlock(ai)}--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
+  return `${framing(ai, mode)}\n${boardBlock()}${usageBlock(ai, mode)}${issueBlock(ai)}--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
 }
 
 // Spacer lines carry an invisible marker for the glow shader while /vibe glows: scrolled back, the shader still
@@ -525,6 +533,7 @@ async function runMany(jobs, { hold = false, hint = '' } = {}) {
 
 async function usable(ais) {
   const checks = await Promise.all(ais.map(async ai => [ai, await usageCheck(ai)]));
+  for (const [ai, u] of checks) usageSeen[ai] = { go: u.go, line: u.line || '', at: Date.now() };
   for (const [ai, u] of checks) if (!u.go) status.log(`  ${rgb([230, 150, 70], '✗')} ${tag(ai)} ${rgb([230, 150, 70], 'is out of usage and will not answer')} ${dim(u.line ? '· ' + u.line : '')}`);
   return checks.filter(([, u]) => u.go).map(([ai]) => ai);
 }
@@ -757,8 +766,9 @@ async function runLane(ai) {
         status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`review of ${rv.review.author}'s ${rv.review.range} did not run (${ai}: ${turn?.cancelled ? 'stopped' : (turn?.error || 'no answer')})`)}`);
       } else if (rv) {                                               // it ran: did it check anything, or only read?
         const checked = review.checkedLine(turn.text);
-        S.add({ kind: 'reviewcheck', ai, author: rv.review.author, range: rv.review.range, checked });
-        if (!checked) status.log(dim(`  ${ai}'s review of ${rv.review.range} only read the diff (no "checked:" line)`));
+        const ran = review.ranSomething(checked);
+        S.add({ kind: 'reviewcheck', ai, author: rv.review.author, range: rv.review.range, checked, ran });
+        if (!ran) status.log(dim(`  ${ai}'s review of ${rv.review.range} only read the diff (${checked ? `"checked: ${checked.slice(0, 60)}" runs nothing` : 'no "checked:" line'})`));
       }
       if (goTurn) {
         goTurn.ends[ai] = Date.now();
