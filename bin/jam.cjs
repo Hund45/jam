@@ -310,6 +310,11 @@ function teamLines(ai) {
   }
   return t;
 }
+// Who builds in a round several AIs answer (lib/live.cjs builderFor): from the latest user message's addressees.
+function roundBuilder() {
+  const u = [...S.events].reverse().find(e => e.kind === 'user');
+  return live.builderFor(u && u.to, S.meta.lead, S.meta.members);
+}
 function framing(ai, mode) {
   const others = S.meta.members.filter(m => m !== ai).map(m => meta(m).name).join(', ') || 'nobody else yet';
   return `[jam] You are ${meta(ai).name} in a jam: one shared terminal conversation between the user and several AIs (also in: ${others}).
@@ -318,7 +323,7 @@ Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conv
 Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.
 If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.
 While you work with tools, keep the user posted like in your own CLI: before each step write one short plain line of text, e.g. "Checking whether the repo is in sync." or "Found it: the label ignores members; fixing that next." The user sees these live; the final reply still sums it up.
-Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${ai === S.meta.lead ? handoff.handoffLine(HANDOFF) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to. Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' + (S.meta.members.length > 1 ? ' Add what the others are likely to miss (a disagreement, a correction, a risk, a fact); if you would only agree with or repeat the conversation, reply with just: pass.' : '') : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${ai === S.meta.lead ? handoff.handoffLine(HANDOFF) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' + live.oneBuilderLine(ai, roundBuilder()) + ' Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' + (S.meta.members.length > 1 ? ' Add what the others are likely to miss (a disagreement, a correction, a risk, a fact); if you would only agree with or repeat the conversation, reply with just: pass.' : '') : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
