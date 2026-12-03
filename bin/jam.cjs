@@ -1102,7 +1102,9 @@ async function handle(line) {
         console.log(`  ${rgb(c, '●●● ' + who)} ${dim('saved')}`);
         return true;
       }
-      default: console.log(dim(`  unknown command ${cmd} · /help`)); return true;
+      default:
+        if (EXT_COMMANDS[cmd]) { try { await EXT_COMMANDS[cmd](arg); } catch (e) { console.log(dim(`  ${cmd} failed: ${e.message}`)); } return true; }
+        console.log(dim(`  unknown command ${cmd} · /help`)); return true;
     }
   }
   actLog('user', { k: 'user', text: t.replace(/\s+/g, ' ').slice(0, 300) });
@@ -1208,6 +1210,7 @@ async function start() {
     }
   }
   for (const m of exp) console.log(dim(`  note: ${m} is experimental (${AIS[m].experimental})`));
+  loadExtensions();
   console.log('');
 
   if (!process.stdin.isTTY) { // script mode for tests: one input per line
@@ -1231,11 +1234,33 @@ async function start() {
     else {
       const q = ui.takeQueued();                                   // typed + Enter just before the last lane finished
       if (q !== undefined) { history.unshift(q); console.log('\n' + dim('› ' + q.replace(/\n/g, '\n  ')) + dim('   (queued)')); }
-      line = q !== undefined ? q : await ui.input({ labelFor, history, onPasteImage });
+      line = q !== undefined ? q : await ui.input({ labelFor, history, onPasteImage, injectable: true });
     }
     if (line === null) break;
     if (line === undefined) continue;                              // the prompt was replaced (an auto-review started): loop to the busy branch
     if (!(await handle(line))) break;
+  }
+}
+
+// Local extensions: every ~/.jam/extensions/*.cjs (JAM_HOME wins) exports function (api) and may return
+// { commands: { '/name': async arg => {} } }. Nothing there, nothing happens. JAM_EXTENSIONS=off skips them.
+// api: session dir and members, send(text) as if typed (the same queue as Enter), stop() as esc, log(text).
+const EXT_COMMANDS = {};
+function loadExtensions() {
+  if (process.env.JAM_EXTENSIONS === 'off') return;
+  const dir = path.join(process.env.JAM_HOME || path.join(HOME, '.jam'), 'extensions');
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => f.endsWith('.cjs')).sort(); } catch { return; }
+  const api = {
+    get dir() { return S.dir; }, get members() { return S.meta.members.slice(); }, get lead() { return S.meta.lead; }, cwd: () => S.meta.cwd,
+    busy: () => lanesBusy(), send: text => ui.inject(text), stop: () => ui.cancelWork(), log: text => status.log(dim('  ' + text)),
+  };
+  for (const f of files) {
+    try {
+      const r = require(path.join(dir, f))(api) || {};
+      for (const [name, fn] of Object.entries(r.commands || {})) if (/^\/\w+$/.test(name) && typeof fn === 'function') EXT_COMMANDS[name] = fn;
+      console.log(dim(`  extension ${f.replace(/\.cjs$/, '')}${Object.keys(r.commands || {}).length ? ': ' + Object.keys(r.commands).join(', ') : ''}`));
+    } catch (e) { console.log(dim(`  extension ${f} failed to load: ${e.message}`)); }
   }
 }
 
