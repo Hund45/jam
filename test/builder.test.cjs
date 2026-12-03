@@ -29,3 +29,9 @@ test('oneBuilderLine: the builder builds alone and hands over; the others wait f
   assert.match(other, /once claude hands over/);
   assert.strictEqual(L.oneBuilderLine('codex', null), '');
 });
+
+test('board lines with a note after the name ("codex (light model): AFTER claude") still count', () => {
+  const b = '- claude: effect | files: a | done\n- codex (light model): AFTER claude, panel | files: none | doing\n- copilot (light model): AFTER codex, check | files: none | doing';
+  assert.deepStrictEqual([...L.waits(b, members)], [['codex', ['claude']], ['copilot', ['codex']]]);
+  assert.ok(L.doneOnBoard(b.replace(/panel \| files: none \| doing/, 'panel | files: none | done'), members).has('codex'));
+});

@@ -334,6 +334,7 @@ function fmt(e) {
   if (e.kind === 'decision') return `[jam] decision accepted by the user: ${e.text}`;
   if (e.kind === 'resume') return `[jam] ${e.deps.join(' and ')} finished (see the live notes and the board). ${e.ai}: your task waited on that; do it now.`;
   if (e.kind === 'review') return e.text;
+  if (e.kind === 'check') return `[jam] every task on the board is done. ${e.ai}: final check, once. Did everyone do their part, and does the whole thing work together? Check it for real (run it, preview it, test it), not only by reading. Name anything missing or broken as an issue line in the live notes for the AI it belongs to; then tell the user in a few lines what was built and whether it works.`;
   if (e.kind === 'reviewfail') return `[jam] the review of ${e.author}'s commits ${e.range} by ${e.ai} did NOT run (${e.why}): that batch is unreviewed.`;
   if (e.kind === 'lostchange') return `[jam] warning: ${e.file} changed after ${e.owner}'s last edit, but not through a tracked edit (a shell command, a build step, an AI without a pre-edit hook, or the user). ${e.owner}: check that your change is still there.`;
   if (e.kind === 'conflict') return `[jam] warning: ${e.ai} edited ${e.file}, which ${e.claimed ? `${e.owner} was editing in the same turn` : `the board gives to ${e.owner}`}. Check that both changes survived.`;
@@ -643,16 +644,7 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
     else runLane(ai);
   };
   if (mode === 'go') {
-    if (goRound?.watch) clearInterval(goRound.watch);
-    goRound = { starts: {}, ends: {}, finished: {}, held: new Set() };
-    // A "| done" on the board releases waiting AIs at once, not only when a turn ends (2026-12-01: codex, AFTER
-    // claude, sat held while claude's line already said done, because claude's turn was still running).
-    let seenBoard = boardMtime(); const round = goRound, born = Date.now();
-    round.watch = setInterval(() => {
-      if (goRound !== round || Date.now() - born > 3600000) return clearInterval(round.watch);
-      const m = boardMtime();
-      if (m !== seenBoard) { seenBoard = m; resumeWaiting(); }
-    }, 2000);
+    newRound('go', ev.seq);
     // Staggered go: the lead writes the split onto the board first; the others start once it is there (max 90 s),
     // so two AIs never both grab the same task again.
     const lead = targets.includes(S.meta.lead) ? S.meta.lead : targets[0];
@@ -669,6 +661,7 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
         if (held.length) status.log(jl('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
         for (const ai of rest) if (!held.includes(ai)) enqueue(ai, 'go-follow');
       });
+      goRound.multi = true;                                          // several AIs share the work: final check at the end
     }
     return;
   }
@@ -678,6 +671,49 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
 // Chains: an AI whose board line says "AFTER x and y" ended its turn waiting; once x and y have finished (later than
 // it), it gets one more go turn. One go round at a time; a new go starts a new round.
 let goRound = null;
+// A round: the board's AFTER chains are carried out until every task is done. Started by "go", or (2026-12-04,
+// TouchDesigner) by a hand-over: the builder of a plain round wrote "codex: AFTER claude, the control panel" onto the
+// board and nobody ran it, because only go rounds did. Now the board drives the work, whatever the message was.
+function newRound(kind, seq) {
+  if (goRound?.watch) clearInterval(goRound.watch);
+  goRound = { kind, seq, starts: {}, ends: {}, finished: {}, held: new Set(), multi: false, checked: false };
+  // A "| done" on the board releases waiting AIs at once, not only when a turn ends (2026-12-01: codex, AFTER
+  // claude, sat held while claude's line already said done, because claude's turn was still running).
+  let seenBoard = boardMtime(); const round = goRound, born = Date.now();
+  round.watch = setInterval(() => {
+    if (goRound !== round || Date.now() - born > 3600000) return clearInterval(round.watch);
+    const m = boardMtime();
+    if (m !== seenBoard) { seenBoard = m; resumeWaiting(); }
+  }, 2000);
+  return goRound;
+}
+const othersBusy = ai => S.meta.members.some(m => m !== ai && (lane(m).busy || lane(m).pending.length > 0));
+// After a plain round: the board changed since the user's message and has AFTER tasks open, so someone handed work
+// over. Start a board round once per user message (a task that keeps failing does not loop).
+function boardHandover(ai, turnOk) {
+  const u = [...S.events].reverse().find(e => e.kind === 'user');
+  if (!u || (goRound && goRound.seq === u.seq) || othersBusy(ai)) return;
+  if (!(boardMtime() > Date.parse(u.ts))) return;
+  const board = readBoard(), W = live.waits(board, S.meta.members);
+  if (!W.size) return;
+  const r = newRound('board', u.seq);
+  for (const a of W.keys()) r.held.add(a);
+  if (turnOk) r.finished[ai] = Date.now();
+  r.multi = true;
+  status.log(jl(`    the board hands work over: ${[...W].map(([a, d]) => `${a} after ${d.join(' and ')}`).join('; ')}`));
+}
+// When every task of a shared round is done, the lead checks the whole once: did everyone do their part, does it work.
+function finalCheck() {
+  const r = goRound, lead = S.meta.lead;
+  if (!r || !r.multi || r.checked || work?.stopped || !lead || !S.meta.members.includes(lead)) return;
+  if (S.meta.members.some(m => lane(m).busy || lane(m).pending.length > 0)) return;
+  if (live.waits(readBoard(), S.meta.members).size) return;      // tasks still waiting on someone
+  r.checked = true;
+  const ev = S.add({ kind: 'check', ai: lead });
+  status.log(jl(`    every task on the board is done; ${lead} checks the whole`));
+  lane(lead).pending.push({ ev, text: 'check', think: false, images: [], mode: 'quick' });
+  runLane(lead);
+}
 function resumeWaiting() {
   if (!goRound || work?.stopped) return;
   const board = readBoard();
@@ -790,11 +826,13 @@ async function runLane(ai) {
           if (waiting.length) status.log(jl(`    ${ai} stopped without finishing; ${waiting.join(', ')} stay${waiting.length > 1 ? '' : 's'} held (a "| done" on its board line releases ${waiting.length > 1 ? 'them' : 'it'})`));
         }
       }
+      if (!goTurn) boardHandover(ai, live.finishedTurn(turn));
       if (goRound) setImmediate(resumeWaiting);   // after EVERY turn: a held AI that answered a plain message meanwhile still gets its task
     }
   } finally {
     l.busy = false;
     workEnd();
+    setTimeout(finalCheck, 300);                  // once nobody works any more and no task waits
   }
 }
 
