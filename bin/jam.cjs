@@ -1039,8 +1039,13 @@ async function handle(line) {
   }
   const images = pasted.filter(p => text.includes(p.chip));
   pasted = [];
-  // No @name: everyone in the jam (the user picked them to talk to all of them); @claude / @codex for one.
-  await quick(targets.length ? [...new Set(targets)] : [...S.meta.members], text, { think, images });
+  // No @name: everyone in the jam, except pay-per-turn seats (copilot) unless the message names them, they hold an
+  // open board task, lead, or it is a go; @claude / @codex for one, @all for really everyone.
+  const namedOnly = (process.env.JAM_NAMED_ONLY ?? 'copilot').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== 'off');
+  const all = live.answering(S.meta.members, { text, board: readBoard(), lead: S.meta.lead, go: isGo(text), namedOnly });
+  const skipped = S.meta.members.filter(m => !all.includes(m));
+  if (!targets.length && skipped.length) status.log(dim(`  ${skipped.join(', ')} sit${skipped.length > 1 ? '' : 's'} this one out (named or tasked only; @${skipped[0]} or @all to include)`));
+  await quick(targets.length ? [...new Set(targets)] : all, text, { think, images });
   return true;
 }
 

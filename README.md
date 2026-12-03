@@ -28,7 +28,7 @@ jam --plain          no colours or animation
 
 | You type | What happens |
 |---|---|
-| a plain message | everyone in the jam answers |
+| a plain message | everyone in the jam answers, except Copilot unless it is named, has an open board task, leads, or it is a `go` (each Copilot turn costs a premium request; `JAM_NAMED_ONLY=off` or a comma list changes this) |
 | `@codex …` | only Codex answers |
 | `@all …` | everyone answers (asked not to edit files at the same time) |
 | `/deep <question>` | blind round: each AI answers alone, then all answers are revealed and discussed once |
@@ -70,6 +70,16 @@ told who has it (a pre-edit hook, `lib/claimhook.cjs`). For AIs without such a h
 held file. At every turn end jam also checks the files the AIs edited: one that changed afterwards without a tracked
 edit (a shell command, a build step, an AI without a hook, you) is reported to the AI that edited it, so nobody keeps
 building on a version that is gone. `JAM_CLAIMS=off` turns the blocking off.
+
+### Who speaks, and what it changed
+
+- **Pass.** An AI with nothing new to add (no correction, risk, disagreement or fact) replies `pass`. jam shows one
+  dim line for it and does not store it, so later prompts don't carry agreement.
+- **Auto-review.** When the lead's turn ends with new commits in the jam's project, the next AI in turn (never the
+  author, only one with usage left) reviews exactly that diff and writes problems as issue lines in the live notes. One
+  review per batch, not per commit. `JAM_AUTOREVIEW=off` turns it off.
+- **Score.** The AI an issue was raised for answers it with `fixed → <who>: …` or `rejected → <who>: …`; `/tokens`
+  shows each AI's issues raised, fixed, rejected and unanswered. Agreement is not counted (see `MISSION.md`).
 
 ### Projects
 

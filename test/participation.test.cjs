@@ -55,3 +55,15 @@ test('isPass: a bare "pass" (one short line) is dropped; real answers are kept',
   for (const t of ['', 'Passing tests: 47/47', 'pass\nbut one thing: the lock leaks', 'I would pass on this, but the claims race is real and needs a lock file before we ship it.', 'bypass'])
     assert.ok(!live.isPass(t), t);
 });
+
+test('answering: copilot only when named, tasked on the board, lead, or on go', () => {
+  const m = ['claude', 'opencode', 'copilot'];
+  assert.deepStrictEqual(live.answering(m, { text: 'what do you think?', lead: 'claude' }), ['claude', 'opencode']);
+  assert.deepStrictEqual(live.answering(m, { text: 'Copilot, can you check this?', lead: 'claude' }), m);
+  assert.deepStrictEqual(live.answering(m, { text: 'status?', lead: 'claude', board: '- copilot: test the picker | files: x | doing' }), m);
+  assert.deepStrictEqual(live.answering(m, { text: 'status?', lead: 'claude', board: '- copilot: test the picker | files: x | done' }), ['claude', 'opencode']);
+  assert.deepStrictEqual(live.answering(m, { text: 'go', lead: 'claude', go: true }), m);
+  assert.deepStrictEqual(live.answering(m, { text: 'hi', lead: 'copilot' }), m);
+  assert.deepStrictEqual(live.answering(['copilot'], { text: 'hi' }), ['copilot']);
+  assert.deepStrictEqual(live.answering(m, { text: 'hi', namedOnly: [] }), m);
+});
