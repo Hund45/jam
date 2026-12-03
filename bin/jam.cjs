@@ -503,7 +503,7 @@ async function usable(ais) {
 // Reasoning effort per turn (agreed 2026-11-30, a one-session trial): Codex burns ~9x Claude's output on hidden
 // reasoning, also for "yep, we're back". Plain chat to Codex runs low; work words or a leading ! keep its configured
 // effort (medium); /deep, /debate, blind rounds and recaps never pass an override. The status line shows "low".
-const LOW_EFFORT = { codex: 'low', gemini: 'low', copilot: 'low' };
+const LOW_EFFORT = { codex: 'low', gemini: 'low', copilot: 'low' };   // opencode: no effort flag
 const WORK = /\b(go|build|fix|implement|commit|push|do it|start|write|refactor|debug|test)\b/i;
 const effortFor = (ai, text, think) => (!think && LOW_EFFORT[ai] && !WORK.test(text)) ? LOW_EFFORT[ai] : undefined;
 

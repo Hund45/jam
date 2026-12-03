@@ -166,6 +166,7 @@ folder. It hooks into Claude; Codex and Gemini get the same rule in their prompt
 | Codex | Codex CLI (`codex`) | fully supported |
 | Gemini | `agy` | experimental: may ignore jam's framing now and then |
 | Copilot | GitHub Copilot CLI (`copilot`) | fully supported |
+| OpenCode | OpenCode (`opencode run`), free models such as DeepSeek (`JAM_OPENCODE_MODEL` picks one; default: your OpenCode model, else DeepSeek free) | new; no pre-edit hook yet, so its edits are covered by the lost-change check |
 
 jam finds each CLI by checking, in order:
 1. the `JAM_CLAUDE_BIN`, `JAM_CODEX_BIN` and `JAM_GEMINI_BIN` environment variables;

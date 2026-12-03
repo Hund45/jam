@@ -73,3 +73,14 @@ test('lost-change check: a file changed after its editor left it is reported onc
   assert.deepStrictEqual(claims.afterTurn(s.dir, 'copilot', [G], { cwd: s.work }), [], 'a tracked edit is no lost change');
   assert.strictEqual(claims.read(s.dir).seen[claims.keyOf(G)].ai, 'copilot');
 });
+
+test('claim is decided under a lock: the second of two first editors loses, even from another process', () => {
+  const s = session();
+  assert.strictEqual(claims.claim(s.dir, 'codex', 'race.js', s.work), true);
+  assert.strictEqual(claims.claim(s.dir, 'claude', 'race.js', s.work), false, 'already held');
+  const env = { JAM_SESSION: s.dir, JAM_AI: 'claude' };
+  const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'lib', 'claimhook.cjs')], {
+    input: JSON.stringify({ tool_name: 'Write', tool_input: { file_path: s.f('race.js') }, cwd: s.work }), env: { ...process.env, ...env }, encoding: 'utf8' });
+  assert.strictEqual(r.status, 2);
+  assert.ok(!require('fs').existsSync(require('path').join(s.dir, claims.FILE + '.lock')), 'lock released');
+});
