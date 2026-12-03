@@ -11,6 +11,7 @@ const live = require('../lib/live.cjs');
 const actlog = require('../lib/actlog.cjs');
 const project = require('../lib/project.cjs');
 const claims = require('../lib/claims.cjs');
+const review = require('../lib/review.cjs');
 const models = require('../lib/models.cjs');
 const { freshReason, agreedPrompt, parseAgreed, addAgreed } = live;
 const ui = require('../lib/ui.cjs');
@@ -325,6 +326,7 @@ function fmt(e) {
   if (e.kind === 'member') return `[jam] ${e.ai} ${e.action === 'in' ? 'joined' : 'left'} the jam`;
   if (e.kind === 'decision') return `[jam] decision accepted by the user: ${e.text}`;
   if (e.kind === 'resume') return `[jam] ${e.deps.join(' and ')} finished (see the live notes and the board). ${e.ai}: your task waited on that; do it now.`;
+  if (e.kind === 'review') return e.text;
   if (e.kind === 'lostchange') return `[jam] warning: ${e.file} changed after ${e.owner}'s last edit, but not through a tracked edit (a shell command, a build step, an AI without a pre-edit hook, or the user). ${e.owner}: check that your change is still there.`;
   if (e.kind === 'conflict') return `[jam] warning: ${e.ai} edited ${e.file}, which ${e.claimed ? `${e.owner} was editing in the same turn` : `the board gives to ${e.owner}`}. Check that both changes survived.`;
   return null;
@@ -405,6 +407,7 @@ async function runJob(j, { hold = false, handles }) {
   if (logLive) try { fs.writeFileSync(liveF + '.' + j.ai + '.seen', String(liveAt)); } catch {}
   const t0 = Date.now(), rawSt = {};
   actLog(j.ai, { k: 'start', text: j.task ? String(j.task).replace(/\s+/g, ' ').slice(0, 200) : (j.effort ? `effort ${j.effort}` : '') });
+  const headBefore = j.ai === S.meta.lead && S.project ? review.head(S.project.root) : '';   // auto-review: the lead's commits
   const tot = S.provider(j.ai).usageTotal;                       // codex: session totals after its last turn
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images,
     base: tot && tot.id === j.sessionId ? tot : null,
@@ -453,6 +456,7 @@ async function runJob(j, { hold = false, handles }) {
       S.add({ kind: 'lostchange', file: c.file, owner: c.owner, ai: j.ai });
     }
   } catch {}
+  if (headBefore && r.ok) autoReview(j.ai, headBefore).catch(() => {});
   if (r.sessionUsage && r.sessionId) S.provider(j.ai).usageTotal = { id: r.sessionId, ...r.sessionUsage };
   actLog(j.ai, { k: 'end', ms: Date.now() - t0, ok: r.ok, cancelled: !!r.cancelled, usage: r.usage, calls: turnCalls[j.ai] || 0 });
   // Issues from here on go into its next prompt. Claude's hook already delivered what it read mid-turn (its mark),
@@ -647,6 +651,23 @@ function resumeWaiting() {
     lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
     runLane(ai);
   }
+}
+
+// One review per batch: the lead's turn ended with new commits -> the next seat in turn with usage left reviews them.
+async function autoReview(author, from) {
+  if (process.env.JAM_AUTOREVIEW === 'off' || S.meta.members.length < 2 || work?.stopped) return;
+  const root = S.project && S.project.root, to = review.head(root);
+  const list = review.commits(root, from, to);
+  if (!list.length) return;
+  const avail = await usable(S.meta.members.filter(m => m !== author));
+  const pick = review.pickReviewer(S.meta.members, author, avail, S.meta.reviewRot ?? -1);
+  if (!pick.ai) { status.log(jl(`    ${list.length} new commit(s), but no other AI with usage left to review them`)); return; }
+  S.meta.reviewRot = pick.rot; S.saveMeta();
+  const text = review.reviewText({ author, reviewer: pick.ai, root, from, to, list });
+  const ev = S.add({ kind: 'review', ai: pick.ai, author, text });
+  status.log(jl(`    ${pick.ai} reviews ${author}'s ${list.length} new commit(s)`));
+  lane(pick.ai).pending.push({ ev, text: 'review', think: false, images: [], mode: 'quick' });
+  runLane(pick.ai);
 }
 
 async function runLane(ai) {

@@ -19,3 +19,33 @@ test('issueScore: issues per raising seat, and their fixed / rejected answers', 
     opencode: { raised: 2, fixed: 0, rejected: 1 },
   });
 });
+
+const review = require('../lib/review.cjs');
+const { execFileSync } = require('child_process');
+const fs = require('fs'), os = require('os'), path = require('path');
+
+test('pickReviewer: never the author, only seats with usage, in turn', () => {
+  const m = ['claude', 'codex', 'opencode', 'copilot'];
+  assert.deepStrictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode']), { ai: 'codex', rot: 0 });
+  assert.deepStrictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode'], 0), { ai: 'opencode', rot: 1 });
+  assert.deepStrictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode'], 1), { ai: 'codex', rot: 0 });
+  assert.strictEqual(review.pickReviewer(m, 'claude', ['claude']).ai, null);
+  assert.strictEqual(review.pickReviewer(['claude'], 'claude', ['claude']).ai, null);
+});
+
+test('commits: the batch between two HEADs, oldest first; reviewText names the diff', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jam-rev-'));
+  const g = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { stdio: 'pipe' });
+  g('init', '-q');
+  fs.writeFileSync(path.join(dir, 'a.txt'), '1'); g('add', '.'); g('commit', '-qm', 'first');
+  const from = review.head(dir);
+  assert.deepStrictEqual(review.commits(dir, from, from), []);
+  fs.writeFileSync(path.join(dir, 'a.txt'), '2'); g('commit', '-qam', 'second');
+  fs.writeFileSync(path.join(dir, 'a.txt'), '3'); g('commit', '-qam', 'third');
+  const to = review.head(dir), list = review.commits(dir, from, to);
+  assert.deepStrictEqual(list.map(c => c.subject), ['second', 'third']);
+  const t = review.reviewText({ author: 'claude', reviewer: 'codex', root: dir, from, to, list });
+  assert.ok(t.includes(`diff ${from}..${to}`) && t.includes('codex') && t.includes('no edits'));
+  assert.strictEqual(review.head(''), '');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
