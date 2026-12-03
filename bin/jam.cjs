@@ -267,11 +267,11 @@ function HELP() {
 
 In the conversation:
   <message>               goes to every AI in this jam (each answer uses its quota)
-  @codex <message>        goes only to codex · @all is an alias for everyone
+  @codex <message>        goes only to codex · @copilot goes to Copilot · @all is an alias for everyone
   /deep <question>        blind round: everyone answers alone, reveal, then one discussion round
   /debate <topic>         two AIs argue it out, picking their own positions; type to step in, esc = pause
                           /debate continue [what you want to say] · /debate recap
-  /in gemini  /out claude  /only codex  /lead codex  /who
+  /in gemini  /out claude  /only copilot  /lead copilot  /who
   /decide <text>          record a decision (goes into brief.md, every AI sees it)
   /propose                lead AI suggests decisions; you pick which to accept
   /log                    live feed of every command, tool call and result in a pane on the right (again: close)
@@ -492,7 +492,7 @@ async function usable(ais) {
 // Reasoning effort per turn (agreed 2026-11-30, a one-session trial): Codex burns ~9x Claude's output on hidden
 // reasoning, also for "yep, we're back". Plain chat to Codex runs low; work words or a leading ! keep its configured
 // effort (medium); /deep, /debate, blind rounds and recaps never pass an override. The status line shows "low".
-const LOW_EFFORT = { codex: 'low', gemini: 'low' };   // agy --effort (2026-12-01: gemini out was ~4x claude's)
+const LOW_EFFORT = { codex: 'low', gemini: 'low', copilot: 'low' };
 const WORK = /\b(go|build|fix|implement|commit|push|do it|start|write|refactor|debug|test)\b/i;
 const effortFor = (ai, text, think) => (!think && LOW_EFFORT[ai] && !WORK.test(text)) ? LOW_EFFORT[ai] : undefined;
 

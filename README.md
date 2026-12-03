@@ -1,7 +1,7 @@
 # jam
 
 **One terminal, one conversation, several AIs.** jam puts the AI command-line tools you already use (Claude Code,
-Codex, Gemini) into a single shared chat. They read each other's answers, you talk to one, some or all of them, and
+Codex, Gemini, GitHub Copilot) into a single shared chat. They read each other's answers, you talk to one, some or all of them, and
 each keeps its own full powers: tools, MCP servers, instructions and memory. On real work they split the tasks on a
 shared board, see each other's progress live, flag problems in each other's work mid-task and pick up where another
 AI finished (see [Working together](#working-together)).
@@ -156,6 +156,7 @@ folder. It hooks into Claude; Codex and Gemini get the same rule in their prompt
 | Claude | Claude Code (`claude`) | fully supported |
 | Codex | Codex CLI (`codex`) | fully supported |
 | Gemini | `agy` | experimental: may ignore jam's framing now and then |
+| Copilot | GitHub Copilot CLI (`copilot`) | fully supported |
 
 jam finds each CLI by checking, in order:
 1. the `JAM_CLAUDE_BIN`, `JAM_CODEX_BIN` and `JAM_GEMINI_BIN` environment variables;
