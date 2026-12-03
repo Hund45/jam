@@ -1,6 +1,6 @@
 # jam research — synthesis of 3 blind passes (2026-11-29)
 
-Reports: claude-report.md, codex.md, gemini.md (same PROMPT.md, answered blind).
+The three blind reports (same PROMPT.md) are not published; re-run PROMPT.md to get your own (see README.md).
 
 ## Biggest finding
 The three AIs found almost entirely DIFFERENT top projects. The space ("agent workspaces/orchestrators")
@@ -18,19 +18,19 @@ is so crowded in 2026 that no single search covers it. Blind rounds proved their
 
 ## Agreement
 - Nobody implements the whole brief. Missing everywhere: enforced blind round with quick/deep switch,
-  curated 3-layer handover (state / why / in-flight), enforced ownership, TouchDesigner conventions,
-  link to our memory/usage/mailbox.
+  curated 3-layer handover (state / why / in-flight), enforced ownership,
+  link to shared local memory / usage limits / a mailbox between agents.
 - Name: `jam` clashes publicly (npm `jam`, Jam.dev which ships an MCP for agents). Fine as a local command;
   needs another name if ever published.
 
 ## Disagreement
 - Claude: try Clowder AI / Runner first, build only if they don't fit.
-- Codex + Gemini: build a thin controller on the existing local infra (council/mailbox/usage/NOW);
+- Codex + Gemini: build a thin controller on existing local coordination scripts (memory, usage limits, mailbox);
   borrow agentchattr's terminal injection, maybe Conduit/node-pty for panes.
 
 ## Suggested path (reconciled)
-1. Short trial (~1 h, user drives): Clowder AI and agentchattr on one real task. Note what feels right/wrong.
-2. Then build thin `jam` on local infra, stealing the parts that felt right.
+1. Short trial (~1 h, hands-on): Clowder AI and agentchattr on one real task. Note what feels right/wrong.
+2. Then build thin `jam` on local scripts, stealing the parts that felt right.
 
 ## Maturity check (gh api, 2026-11-29)
 | | Clowder AI | agentchattr | Runner | Vibeyard | Conduit |
@@ -51,8 +51,4 @@ How they differ from jam:
   transcript; crew/mission model is task-oriented (roles + missions), not a free conversation; one developer.
 - Common gap: nobody forces a blind first round, curated why-layer handover, or enforced file ownership.
 
-## Side findings for the user (Part 2)
-TouchDesigner/TDMCP (official, 130★) and 8beeeaaat/touchdesigner-mcp (642★); hi-godot/godot-ai (3745★)
-and Coding-Solo/godot-mcp (6815★) for a Godot game project; local AI on 8 GB: llama.cpp/Ollama with 4-8B Q4 models,
-ComfyUI; kokoro (tiny TTS) and faster-whisper (already used in Relentless Arnold).
 Note: Gemini's star counts for big repos are stale (no gh access); Codex's are verified.

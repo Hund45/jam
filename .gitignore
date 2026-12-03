@@ -11,3 +11,7 @@ tools/catch-flash.ps1
 tools/runhidden.cjs
 tools/trace-procs.ps1
 tools/watch-windows.ps1
+# research answers stay local: re-run PROMPT.md to produce your own
+research/claude-report.md
+research/codex.md
+research/gemini.md

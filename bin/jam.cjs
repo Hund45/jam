@@ -478,7 +478,7 @@ async function runJob(j, { hold = false, handles }) {
       S.add({ kind: 'lostchange', file: c.file, owner: c.owner, ai: j.ai });
     }
   } catch (e) {                                                    // 2026-12-03 review: this failed silently
-    status.log(dim(`  lost-change check skipped: ${e.message}`));
+    status.log(dim(`  lost-change check and edit tracking skipped this turn: ${e.message}`));
     S.add({ kind: 'lostchange-error', ai: j.ai, error: e.message });
   }
   if (headBefore && r.ok) autoReview(j.ai, headBefore).catch(() => {});

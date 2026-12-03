@@ -36,10 +36,12 @@ for (const s of [
 // part of the workspace). ~/AGENTS.md is deliberately not in it; see the note in argv().
 const gargs = A._argv('gemini', { cwd: CWD, prompt: 'hello' });
 assert.ok(gargs.includes(CWD), 'project dir');
-assert.ok(gargs.includes(A.MEM), 'shared memory dir');
-assert.ok(gargs.includes(path.join(HOME, 'memory')), 'memory is ~/memory');
+assert.strictEqual(A.MEM, path.join(HOME, 'memory'), 'memory is ~/memory');
 assert.ok(!gargs.includes(HOME), 'HOME is not a workspace dir');
-assert.strictEqual(gargs.filter(a => a === '--add-dir').length, 2, 'project + memory, nothing else');
+// ~/memory is only added where it exists (a fresh clone / CI has none): opencode review 2026-12-03.
+const hasMem = fs.existsSync(A.MEM);
+assert.strictEqual(gargs.includes(A.MEM), hasMem, 'shared memory dir exactly when it exists');
+assert.strictEqual(gargs.filter(a => a === '--add-dir').length, hasMem ? 2 : 1, 'project (+ memory), nothing else');
 
 // Long prompts go to a temp file, and the file is removed when the turn ends.
 A._dropGeminiTmp();
