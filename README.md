@@ -82,6 +82,9 @@ building on a version that is gone. `JAM_CLAIMS=off` turns the blocking off.
   `JAM_AUTOREVIEW=off` turns it off.
 - **Open issues.** The working bar shows an AI's unanswered issues, and Claude's `git push` is refused while issues raised
   for it are unanswered (`JAM_PUSHGUARD=off` turns that off).
+- **Stalled turns.** An AI that sends nothing at all for 4 minutes (`JAM_STALL_MIN`) has its turn stopped, with a
+  note saying so; for OpenCode jam also stops its background server, the usual cause. A review dropped by esc or a stall
+  is recorded as "did not run".
 - **Score.** The AI an issue was raised for answers it with `fixed → <who>: …` or `rejected → <who>: …`; `/tokens`
   shows each AI's issues raised, fixed, rejected and unanswered. Agreement is not counted (see `MISSION.md`).
 

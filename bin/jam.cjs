@@ -5,7 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const { grabClipboardImages } = require('../lib/clipimg.cjs');
 const { glowActive } = require('../lib/glow.cjs');
-const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin } = require('../lib/adapters.cjs');
+const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin, resetBackend } = require('../lib/adapters.cjs');
+const STALL_MS = (Number(process.env.JAM_STALL_MIN) || 4) * 60000;   // no output at all from a CLI this long: stop the turn
 const { Session, prefs } = require('../lib/store.cjs');
 const live = require('../lib/live.cjs');
 const actlog = require('../lib/actlog.cjs');
@@ -420,9 +421,10 @@ async function runJob(j, { hold = false, handles }) {
   actLog(j.ai, { k: 'start', text: j.task ? String(j.task).replace(/\s+/g, ' ').slice(0, 200) : (j.effort ? `effort ${j.effort}` : '') });
   const headBefore = j.ai === S.meta.lead && S.project ? review.head(S.project.root) : '';   // auto-review: the lead's commits
   const tot = S.provider(j.ai).usageTotal;                       // codex: session totals after its last turn
+  let rawSeen = false, stalled = false;                          // stall: the CLI sent nothing at all since the turn began
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images,
     base: tot && tot.id === j.sessionId ? tot : null,
-    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai, JAM_SESSION: S.dir }, onRaw: e => { for (const x of actlog.describe(j.ai, e, rawSt)) { actLog(j.ai, x); adoptProject(x); claimEdits(j.ai, x, edited); } }, onEvent: ev => {
+    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai, JAM_SESSION: S.dir }, onRaw: e => { rawSeen = true; for (const x of actlog.describe(j.ai, e, rawSt)) { actLog(j.ai, x); adoptProject(x); claimEdits(j.ai, x, edited); } }, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
       const t = ev.text.trim();
@@ -451,10 +453,19 @@ async function runJob(j, { hold = false, handles }) {
   const quiet = setInterval(() => {
     const m = Math.floor((Date.now() - lastAt) / 60000);
     if (m >= 1 && (Date.now() - lastAt) % 60000 < 15000) status.log(jl(`  ${j.ai} still working, quiet for ${m} min · last: ${lastLine.slice(0, 70)} · esc stops`));
+    // Not one line from the CLI in STALL_MS (2026-12-03: opencode hung twice for 10+ min on a wedged background server):
+    // stop the turn and say so, instead of waiting until the user notices.
+    if (!rawSeen && !stalled && Date.now() - t0 > STALL_MS) { stalled = true; h.cancel(); }
   }, 15000);
   if (handles.add) handles.add(h); else handles.push(h);
-  const r = await h.promise;
+  let r = await h.promise;
   clearInterval(quiet);
+  if (stalled) {
+    r = { ...r, ok: false, cancelled: false, error: `no output for ${Math.round(STALL_MS / 60000)} min, turn stopped` };
+    status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${j.ai} sent nothing for ${Math.round(STALL_MS / 60000)} min; stopped its turn`)}`);
+    const fix = resetBackend(j.ai);                                  // opencode: its shared background server is the usual cause
+    if (fix) status.log(dim(`    ${fix}; the next turn starts a fresh one`));
+  }
   if (handles.delete) handles.delete(h);
   noteModel(j.ai, r);
   addTokens(j.ai, r.usage);
@@ -535,7 +546,10 @@ function workStart() {
   w.off = ui.workInput({ labelFor, history, onPasteImage, onCancel: () => {
     if (w.stopped) return;
     w.stopped = true;
-    for (const l of Object.values(lanes)) l.pending.length = 0;
+    for (const [ai, l] of Object.entries(lanes)) {                 // a queued review dropped by esc: on record as not run
+      for (const b of l.pending) if (b.review) S.add({ kind: 'reviewfail', ai, author: b.review.author, range: b.review.range, why: 'stopped before it started' });
+      l.pending.length = 0;
+    }
     w.handles.forEach(h => h.cancel()); status.note = 'stopping…'; status.draw();
   }, onImmediate: line => {
     status.log(dim(`  › ${line}   (now)`));

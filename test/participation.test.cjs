@@ -109,3 +109,8 @@ test('push guard: git push refused while issues for the pusher are open', () => 
   assert.match(guard.pushBlock('git push', env), /could not be read/);            // jam running, notes unreadable: refuse
   assert.strictEqual(guard.pushBlock('git push', { JAM_AI: 'claude' }), '');       // no jam: no guard
 });
+
+test('resetBackend: only seats with a shared background process are reset', () => {
+  const { resetBackend } = require('../lib/adapters.cjs');
+  for (const ai of ['claude', 'codex', 'copilot', 'gemini']) assert.strictEqual(resetBackend(ai), '');
+});
