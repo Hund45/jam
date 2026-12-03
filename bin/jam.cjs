@@ -10,6 +10,7 @@ const { Session, prefs } = require('../lib/store.cjs');
 const live = require('../lib/live.cjs');
 const actlog = require('../lib/actlog.cjs');
 const project = require('../lib/project.cjs');
+const claims = require('../lib/claims.cjs');
 const models = require('../lib/models.cjs');
 const { freshReason, agreedPrompt, parseAgreed, addAgreed } = live;
 const ui = require('../lib/ui.cjs');
@@ -324,7 +325,8 @@ function fmt(e) {
   if (e.kind === 'member') return `[jam] ${e.ai} ${e.action === 'in' ? 'joined' : 'left'} the jam`;
   if (e.kind === 'decision') return `[jam] decision accepted by the user: ${e.text}`;
   if (e.kind === 'resume') return `[jam] ${e.deps.join(' and ')} finished (see the live notes and the board). ${e.ai}: your task waited on that; do it now.`;
-  if (e.kind === 'conflict') return `[jam] warning: ${e.ai} edited ${e.file}, which the board gives to ${e.owner}. Check that both changes survived.`;
+  if (e.kind === 'lostchange') return `[jam] warning: ${e.file} changed after ${e.owner}'s last edit, but not through a tracked edit (a shell command, a build step, an AI without a pre-edit hook, or the user). ${e.owner}: check that your change is still there.`;
+  if (e.kind === 'conflict') return `[jam] warning: ${e.ai} edited ${e.file}, which ${e.claimed ? `${e.owner} was editing in the same turn` : `the board gives to ${e.owner}`}. Check that both changes survived.`;
   return null;
 }
 const convo = evs => evs.map(fmt).filter(Boolean).join('\n\n');
@@ -395,7 +397,7 @@ async function runJob(j, { hold = false, handles }) {
   const says = turnSays[j.ai] = [];
   turnCalls[j.ai] = 0; turnCmds[j.ai] = 0;
   // live.md: start, each status line, each file the AI starts writing, and the end (blind rounds stay private)
-  const logLive = j.live !== false && S.meta.members.length > 1, written = new Set();
+  const logLive = j.live !== false && S.meta.members.length > 1, written = new Set(), edited = new Set();
   const note = (state, summary, files) => { if (logLive) live.append(S.dir, { ai: j.ai, state, summary, files }); };
   note('working', j.task ? `started on: ${j.task}` : 'started a turn');
   // Issue hook (lib/issuehook.cjs, Claude only): it reads live.md from the offset at turn start.
@@ -406,7 +408,7 @@ async function runJob(j, { hold = false, handles }) {
   const tot = S.provider(j.ai).usageTotal;                       // codex: session totals after its last turn
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images,
     base: tot && tot.id === j.sessionId ? tot : null,
-    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai }, onRaw: e => { for (const x of actlog.describe(j.ai, e, rawSt)) { actLog(j.ai, x); adoptProject(x); } }, onEvent: ev => {
+    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai, JAM_SESSION: S.dir }, onRaw: e => { for (const x of actlog.describe(j.ai, e, rawSt)) { actLog(j.ai, x); adoptProject(x); claimEdits(j.ai, x, edited); } }, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
       const t = ev.text.trim();
@@ -442,6 +444,15 @@ async function runJob(j, { hold = false, handles }) {
   if (handles.delete) handles.delete(h);
   noteModel(j.ai, r);
   addTokens(j.ai, r.usage);
+  // Lost-change check (lib/claims.cjs): files others edited that changed since without a tracked edit; then this
+  // AI's own edits are recorded and its claims end with its turn.
+  try {
+    const busy = Object.entries(lanes).filter(([a, l]) => l.busy && a !== j.ai).map(([a]) => a);
+    for (const c of claims.afterTurn(S.dir, j.ai, [...edited], { cwd: S.meta.cwd, busy })) {
+      status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${path.basename(c.file)} changed after ${c.owner}'s last edit, without a tracked edit`)}`);
+      S.add({ kind: 'lostchange', file: c.file, owner: c.owner, ai: j.ai });
+    }
+  } catch {}
   if (r.sessionUsage && r.sessionId) S.provider(j.ai).usageTotal = { id: r.sessionId, ...r.sessionUsage };
   actLog(j.ai, { k: 'end', ms: Date.now() - t0, ok: r.ok, cancelled: !!r.cancelled, usage: r.usage, calls: turnCalls[j.ai] || 0 });
   // Issues from here on go into its next prompt. Claude's hook already delivered what it read mid-turn (its mark),
@@ -536,12 +547,29 @@ function watchWrite(ai, text) {                                    // returns th
   const w = live.writtenFile(text);                                 // also agy's write_file / replace_file_content
   if (!w) return null;
   const file = path.basename(w).toLowerCase();
+  if (ai === 'claude' && process.env.JAM_CLAIMS !== 'off') return w;   // its hook refuses such edits (lib/claimhook.cjs)
   const owner = live.conflictOwner(readBoard(), S.meta.members, ai, file);   // tasks waiting AFTER ai don't count
   if (!owner || warned.has(ai + '|' + file)) return w;
   warned.add(ai + '|' + file);
   status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${ai} is editing ${file}, which the board gives to ${owner}`)}`);
   S.add({ kind: 'conflict', ai, file, owner });
   return w;
+}
+// File claims (lib/claims.cjs) from the activity log's full paths. Claude's hook refuses edits to files others hold
+// and claims the rest itself; for the other AIs jam claims a file at their first edit and warns when they edit one
+// another AI claimed this turn (the board's owners are warned about in watchWrite).
+function claimEdits(ai, entry, edited) {
+  for (const p of project.editedPaths(entry)) {
+    const h = claims.holder(S.dir, { board: readBoard(), members: S.meta.members, ai, file: p, cwd: S.meta.cwd });
+    if (ai === 'claude' && h && process.env.JAM_CLAIMS !== 'off') continue;   // refused by its hook: not an edit
+    edited.add(p);
+    if (!h) { claims.claim(S.dir, ai, p, S.meta.cwd); continue; }
+    const file = path.basename(p).toLowerCase();
+    if (h.why !== 'claim' || warned.has(ai + '|' + file)) continue;
+    warned.add(ai + '|' + file);
+    status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${ai} is editing ${file}, which ${h.owner} edited this turn`)}`);
+    S.add({ kind: 'conflict', ai, file, owner: h.owner, claimed: true });
+  }
 }
 function waitBoard(since, ms) {                                    // resolves when the board changes, or after ms
   return new Promise(resolve => {

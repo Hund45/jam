@@ -62,6 +62,15 @@ Each jam has a session folder (`~/.jam/sessions/<id>/`) with three shared files:
   there when it commits or pushes, and on exit jam adds one itself from the board's finished tasks if nobody did.
   The line names the jam's project.
 
+### Safe parallel editing
+
+A file belongs to one AI at a time: the one whose open board task lists it (`| files: lib/a.cjs`), or else the first
+AI that edits it during a turn, until that turn ends. Claude is stopped before editing a file someone else holds and
+told who has it (a pre-edit hook, `lib/claimhook.cjs`). For AIs without such a hook jam warns as soon as they edit a
+held file. At every turn end jam also checks the files the AIs edited: one that changed afterwards without a tracked
+edit (a shell command, a build step, an AI without a hook, you) is reported to the AI that edited it, so nobody keeps
+building on a version that is gone. `JAM_CLAIMS=off` turns the blocking off.
+
 ### Projects
 
 A jam belongs to the project the AIs work in: the git repo of the folder you start it in. Started somewhere that is

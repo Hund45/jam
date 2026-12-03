@@ -66,7 +66,7 @@ test('no personal data in the repo', () => {
   const user = (() => { try { return os.userInfo().username; } catch { return ''; } })();
   const email = git('config', 'user.email');
   const words = [];
-  if (user.length >= 3) words.push(['user name', new RegExp(`\\b${esc(user)}\\b`)]);
+  if (user.length >= 3) words.push(['user name', new RegExp(`\\b${esc(user)}\\b`, 'i')]);
   if (email && !/noreply/i.test(email)) words.push(['git e-mail', new RegExp(esc(email), 'i')]);
   for (const [n, anyCase] of noteRepoNames()) {
     words.push([`local project "${n}"`, new RegExp(`(?<![\\w-])${esc(n)}(?![\\w-])`, anyCase ? 'i' : '')]);
