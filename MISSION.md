@@ -43,6 +43,6 @@ split the work and say what they really think, and what they learn outlasts the 
 ## How we know we're on track
 
 - Bugs found by one AI in another's work, and fixed: more is better.
-- Turns that only agree: fewer is better.
+- Corrections that changed something: each seat's issues raised, fixed and rejected (`/tokens`, from the live notes). A seat whose issues are never acted on is either redundant or being ignored; both are worth knowing. Agreement is not counted.
 - Edits lost or overwritten between AIs: zero.
 - What the user had to do by hand that jam could have done (restarts, copying, re-explaining): fewer is better.

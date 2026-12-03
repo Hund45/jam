@@ -969,6 +969,13 @@ async function handle(line) {
           console.log(`  ${tag(ai).padEnd(8)} ${bold(fmtK(real(t)))} ${dim(`· ${fmtK(Math.max(0, t.in - t.cached))} new in · ${fmtK(t.out)} out · ${t.turns} turns · plus ${fmtK(t.cached)} cached re-reads (cheap)`)}`
             + (t.recent?.length ? dim(`\n           last turns, new/total in: ${t.recent.map(x => `${fmtK(Math.max(0, x.in - x.cached))}/${fmtK(x.in)}`).join('  ')}`) : ''));
         console.log(dim('  counted: new input + output. Cached = the same context re-read on every tool call.'));
+        // what each seat's corrections changed (live notes: "issue →" lines and their "fixed →" / "rejected →" answers)
+        const sc = live.issueScore(live.readFrom(live.liveFile(S.dir), 0).text);
+        const rows = Object.entries(sc).filter(([ai]) => AIS[ai]);
+        if (rows.length) {
+          console.log(dim('  issues raised · fixed · rejected · unanswered'));
+          for (const [ai, x] of rows) console.log(`  ${tag(ai).padEnd(8)} ${bold(String(x.raised))} ${dim(`· ${x.fixed} fixed · ${x.rejected} rejected · ${Math.max(0, x.raised - x.fixed - x.rejected)} unanswered`)}`);
+        }
         return true;
       }
       case '/decide': if (!arg) console.log(dim('  /decide <text>')); else { S.decide(arg); console.log(dim('  recorded in brief.md')); } return true;
