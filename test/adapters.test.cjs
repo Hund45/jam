@@ -75,3 +75,17 @@ assert.strictEqual(A._geminiTmp.size, 0);
   assert.ok(!fs.existsSync(f2) && A._geminiTmp.size === 0);
 }
 for (const t of ['rate_limit_error', 'Rate-limit hit', 'usage_limit_reached']) assert.ok(A._looksLimited(t), t);
+
+// Deny lists for the AIs without Claude's hook (2026-12-03): enforced by the CLI, switchable with JAM_GUARD=off.
+{
+  const cargs = A._argv('copilot', { cwd: process.cwd(), prompt: 'hi' });
+  for (const c of A.DENY_CMDS) assert.strictEqual(cargs[cargs.indexOf(`shell(${c})`) - 1], '--deny-tool', c);
+  const cfg = JSON.parse(A._guardEnv('opencode').OPENCODE_CONFIG_CONTENT);
+  for (const c of A.DENY_CMDS) assert.ok(cfg.permission.bash[c] === 'deny' && cfg.permission.bash[c + ' *'] === 'deny', c);
+  assert.ok(A.DENY_CMDS.includes('rm') && A.DENY_CMDS.includes('Remove-Item') && A.DENY_CMDS.includes('git push'));
+  assert.deepStrictEqual(A._guardEnv('copilot'), {}, 'only opencode gets the env config');
+  process.env.JAM_GUARD = 'off';
+  assert.ok(!A._argv('copilot', { cwd: process.cwd(), prompt: 'hi' }).includes('--deny-tool'));
+  assert.deepStrictEqual(A._guardEnv('opencode'), {});
+  delete process.env.JAM_GUARD;
+}
