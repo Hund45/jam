@@ -172,8 +172,10 @@ The AIs run with **full access**, like their own CLIs in "no approval" mode, bec
 to ask you. They can read, write and run commands in the jam's folder. Start jam in a project folder; started in
 your home folder, jam moves to `~/jam-projects` instead (`--cwd` overrides).
 
-One safety net: a guard (`lib/guard.cjs`) blocks commands that would wipe drives, system folders or your whole user
-folder. It hooks into Claude; Codex and Gemini get the same rule in their prompt only.
+One safety net: a guard (`lib/guard.cjs`) blocks some commands that would wipe drives, system folders or your whole
+user folder. It is **best-effort, not a sandbox**: shell wrappers and other ways of invoking destructive operations
+may bypass it. The guard is enforced only for Claude; other AIs receive the same rule in their prompt, but jam does
+not technically block their commands.
 
 ## Supported AIs
 

@@ -1,0 +1,75 @@
+'use strict';
+// Away-from-a-live-CLI behaviour of the adapters: what counts as "out of usage", which directories Gemini may see,
+// and that a long Gemini prompt's temp file does not outlive the turn (2026-12-03 code review).
+const assert = require('assert');
+const path = require('path');
+const os = require('os');
+const fs = require('fs');
+const A = require('../lib/adapters.cjs');
+
+const CWD = path.resolve(__dirname, '..');
+const HOME = os.homedir();
+
+// Out of usage: only wording about limits. The bare words "quota" and "insufficient" used to match, so an ordinary
+// "insufficient permissions" error marked that AI as exhausted and moved the lead.
+for (const s of [
+  'insufficient_quota',
+  'You exceeded your current quota, please check your plan',
+  'quota exceeded',
+  'usage limit reached',
+  '429 Too Many Requests',
+  'rate limit hit',
+  'rate-limit exceeded',
+  'out of credits',
+]) assert.ok(A._looksLimited(s), `should count as limited: ${s}`);
+
+for (const s of [
+  'insufficient permissions to read C:\\Users',
+  'quota is 200000 tokens, 1200 used',
+  'file not found',
+  'exit code 1',
+  'the model returned no text',
+  '',
+]) assert.ok(!A._looksLimited(s), `should not count as limited: ${s}`);
+
+// Gemini's workspace: the project plus ~/memory. HOME itself is not added any more (it made the whole user folder
+// part of the workspace). ~/AGENTS.md is deliberately not in it; see the note in argv().
+const gargs = A._argv('gemini', { cwd: CWD, prompt: 'hello' });
+assert.ok(gargs.includes(CWD), 'project dir');
+assert.ok(gargs.includes(A.MEM), 'shared memory dir');
+assert.ok(gargs.includes(path.join(HOME, 'memory')), 'memory is ~/memory');
+assert.ok(!gargs.includes(HOME), 'HOME is not a workspace dir');
+assert.strictEqual(gargs.filter(a => a === '--add-dir').length, 2, 'project + memory, nothing else');
+
+// Long prompts go to a temp file, and the file is removed when the turn ends.
+A._dropGeminiTmp();
+const long = 'x'.repeat(25000);
+const largs = A._argv('gemini', { cwd: CWD, prompt: long });
+assert.strictEqual(A._geminiTmp.size, 1, 'temp file tracked for cleanup');
+const tmp = [...A._geminiTmp][0];
+assert.ok(fs.existsSync(tmp), 'temp file written');
+assert.strictEqual(fs.readFileSync(tmp, 'utf8'), long, 'temp file holds the prompt');
+assert.ok(largs.some(a => a.startsWith('--print=') && a.includes(tmp)), 'prompt points agy at the file');
+A._dropGeminiTmp();
+assert.ok(!fs.existsSync(tmp), 'temp file deleted after the turn');
+assert.strictEqual(A._geminiTmp.size, 0, 'tracking cleared');
+A._dropGeminiTmp();                                                    // twice is harmless
+assert.strictEqual(A._geminiTmp.size, 0);
+
+// A short prompt goes through unchanged, with no file to clean up.
+const sargs = A._argv('gemini', { cwd: CWD, prompt: 'short' });
+assert.ok(sargs.some(a => a === '--print=short'), 'short prompt is passed inline');
+assert.strictEqual(A._geminiTmp.size, 0);
+
+// One turn's cleanup must not delete another turn's prompt file (claude review 2026-12-03).
+{
+  A._argv('gemini', { cwd: process.cwd(), prompt: 'x'.repeat(30000) });
+  A._argv('gemini', { cwd: process.cwd(), prompt: 'y'.repeat(30000) });
+  const [f1, f2] = [...A._geminiTmp];
+  A._dropGeminiTmp([f1]);
+  assert.ok(!fs.existsSync(f1) && fs.existsSync(f2), 'only the given file is removed');
+  assert.deepStrictEqual([...A._geminiTmp], [f2]);
+  A._dropGeminiTmp();
+  assert.ok(!fs.existsSync(f2) && A._geminiTmp.size === 0);
+}
+for (const t of ['rate_limit_error', 'Rate-limit hit', 'usage_limit_reached']) assert.ok(A._looksLimited(t), t);

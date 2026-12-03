@@ -84,3 +84,15 @@ test('claim is decided under a lock: the second of two first editors loses, even
   assert.strictEqual(r.status, 2);
   assert.ok(!require('fs').existsSync(require('path').join(s.dir, claims.FILE + '.lock')), 'lock released');
 });
+
+test('a busy lock fails instead of running unlocked, and never removes the live holder\'s lock (2026-12-03)', () => {
+  const dir = path.join(TMP, 'lock'); fs.mkdirSync(dir, { recursive: true });
+  const lock = path.join(dir, claims.FILE + '.lock');
+  fs.writeFileSync(lock, '999');                                  // a live holder (fresh mtime)
+  let ran = false;
+  assert.throws(() => claims.locked(dir, () => { ran = true; }, { wait: 100, stale: 60000 }), /locked/);
+  assert.strictEqual(ran, false, 'fn must not run without the lock');
+  assert.ok(fs.existsSync(lock), 'the holder\'s lock stays');
+  assert.strictEqual(claims.locked(dir, () => 7, { wait: 200, stale: 0 }), 7, 'a stale lock is taken over');
+  assert.ok(!fs.existsSync(lock), 'own lock removed after');
+});

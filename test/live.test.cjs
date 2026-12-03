@@ -113,6 +113,13 @@ assert.deepStrictEqual(L.readyToResume(new Map([['codex', ['claude']]]), R({ sta
   assert.strictEqual(L.conflictOwner(bd, ms3, 'gemini', 'wave.cjs'), 'claude');
   assert.strictEqual(L.conflictOwner(bd.replace('test/a.cjs | doing', 'test/a.cjs | done'), ms3, 'claude', 'a.cjs'), null, 'done frees the file');
 }
+// board paths match by trailing segments, not by basename (2026-12-03 review)
+{
+  const bd = '- gemini: x | files: lib/a.cjs | doing';
+  assert.strictEqual(L.conflictOwner(bd, ['claude', 'gemini'], 'claude', 'C:\\p\\src\\a.cjs'), null, 'src/a.cjs is not lib/a.cjs');
+  assert.strictEqual(L.conflictOwner(bd, ['claude', 'gemini'], 'claude', 'C:\\p\\Lib\\a.cjs'), 'gemini', 'same file, other case/slashes');
+  assert.ok(L.samePath('a.cjs', 'C:/p/lib/a.cjs') && L.samePath('C:\\p\\lib\\a.cjs', 'lib/a.cjs') && !L.samePath('b/a.cjs', 'lib/a.cjs'));
+}
 assert.ok(L.finishedTurn({ ok: true, text: 'all good\ndone: built x (a.cjs)' }));
 assert.ok(L.finishedTurn({ ok: true, text: '**done:** built x' }), 'markdown bold');
 assert.ok(!L.finishedTurn({ ok: true, text: 'Now wiring the tests.' }), 'broke off mid-work');

@@ -477,7 +477,10 @@ async function runJob(j, { hold = false, handles }) {
       status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${path.basename(c.file)} changed after ${c.owner}'s last edit, without a tracked edit`)}`);
       S.add({ kind: 'lostchange', file: c.file, owner: c.owner, ai: j.ai });
     }
-  } catch {}
+  } catch (e) {                                                    // 2026-12-03 review: this failed silently
+    status.log(dim(`  lost-change check skipped: ${e.message}`));
+    S.add({ kind: 'lostchange-error', ai: j.ai, error: e.message });
+  }
   if (headBefore && r.ok) autoReview(j.ai, headBefore).catch(() => {});
   if (r.sessionUsage && r.sessionId) S.provider(j.ai).usageTotal = { id: r.sessionId, ...r.sessionUsage };
   actLog(j.ai, { k: 'end', ms: Date.now() - t0, ok: r.ok, cancelled: !!r.cancelled, usage: r.usage, calls: turnCalls[j.ai] || 0 });
@@ -592,7 +595,7 @@ function claimEdits(ai, entry, edited) {
     const h = claims.holder(S.dir, { board: readBoard(), members: S.meta.members, ai, file: p, cwd: S.meta.cwd });
     if (ai === 'claude' && h && process.env.JAM_CLAIMS !== 'off') continue;   // refused by its hook: not an edit
     edited.add(p);
-    if (!h) { claims.claim(S.dir, ai, p, S.meta.cwd); continue; }
+    if (!h) { try { claims.claim(S.dir, ai, p, S.meta.cwd); } catch (e) { status.log(dim(`  claim of ${path.basename(p)} skipped: ${e.message}`)); } continue; }
     const file = path.basename(p).toLowerCase();
     if (h.why !== 'claim' || warned.has(ai + '|' + file)) continue;
     warned.add(ai + '|' + file);
