@@ -83,6 +83,7 @@ for (const t of ['rate_limit_error', 'Rate-limit hit', 'usage_limit_reached']) a
   const cfg = JSON.parse(A._guardEnv('opencode').OPENCODE_CONFIG_CONTENT);
   for (const c of A.DENY_CMDS) assert.ok(cfg.permission.bash[c] === 'deny' && cfg.permission.bash[c + ' *'] === 'deny', c);
   assert.ok(A.DENY_CMDS.includes('rm') && A.DENY_CMDS.includes('Remove-Item') && A.DENY_CMDS.includes('git push'));
+  assert.ok(cfg.permission.bash['git * push *'] === 'deny', 'opencode also denies git -C <dir> push');
   assert.deepStrictEqual(A._guardEnv('copilot'), {}, 'only opencode gets the env config');
   process.env.JAM_GUARD = 'off';
   assert.ok(!A._argv('copilot', { cwd: process.cwd(), prompt: 'hi' }).includes('--deny-tool'));

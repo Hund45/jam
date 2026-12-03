@@ -175,7 +175,8 @@ your home folder, jam moves to `~/jam-projects` instead (`--cwd` overrides).
 One safety net: a guard (`lib/guard.cjs`) blocks some commands that would wipe drives, system folders or your whole
 user folder. It is **best-effort, not a sandbox**: shell wrappers and other ways of invoking destructive operations
 may bypass it. Claude gets it as a hook. Copilot and OpenCode get a deny list their own CLI enforces (deletes, disk
-tools, `git push`: `--deny-tool` for Copilot, `permission.bash` for OpenCode). Codex and Gemini get the rule in their
+tools, `git push`: `--deny-tool` for Copilot, `permission.bash` for OpenCode; Copilot's list matches command prefixes,
+so `git -C <dir> push` gets past it). Codex and Gemini get the rule in their
 prompt only. `JAM_GUARD=off` turns the Copilot and OpenCode lists off.
 
 ## Supported AIs

@@ -1199,6 +1199,7 @@ async function start() {
       line = q !== undefined ? q : await ui.input({ labelFor, history, onPasteImage });
     }
     if (line === null) break;
+    if (line === undefined) continue;                              // the prompt was replaced (an auto-review started): loop to the busy branch
     if (!(await handle(line))) break;
   }
 }
