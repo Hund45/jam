@@ -9,7 +9,7 @@ split the work and say what they really think, and what they learn outlasts the 
    conversation on top; it never replaces an AI's setup or speaks for it.
 2. **You decide.** AIs recommend, disagree and flag risks; a decision exists once you accept it. Actions that happen
    once (commit, push, release, sending) belong to one lead.
-3. **Honest over agreeable.** An AI that only agrees says so in one line. Judgment questions get a blind round
+3. **Honest over agreeable.** An AI that only agrees replies "pass", which jam shows but does not store. Judgment questions get a blind round
    (`/deep`): answers are given before anyone sees the others, because reading the others first pulls answers together.
    Disagreement, corrections and "I was wrong" are part of the work, not noise.
 4. **Cooperative, not colliding.** Work is split on the board, a file has one editor at a time, and lost changes are

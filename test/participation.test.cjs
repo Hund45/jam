@@ -49,3 +49,9 @@ test('commits: the batch between two HEADs, oldest first; reviewText names the d
   assert.strictEqual(review.head(''), '');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('isPass: a bare "pass" (one short line) is dropped; real answers are kept', () => {
+  for (const t of ['pass', 'Pass.', '**pass**', 'pass — nothing to add', '  PASS\n']) assert.ok(live.isPass(t), t);
+  for (const t of ['', 'Passing tests: 47/47', 'pass\nbut one thing: the lock leaks', 'I would pass on this, but the claims race is real and needs a lock file before we ship it.', 'bypass'])
+    assert.ok(!live.isPass(t), t);
+});
