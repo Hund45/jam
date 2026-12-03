@@ -29,10 +29,10 @@ split the work and say what they really think, and what they learn outlasts the 
 | 1 | One conversation, AIs in/out at any time, shared context when joining | done |
 | 2 | You see the work live (status lines, live notes, `/log`) | done |
 | 3 | Blind rounds and debate for judgment questions | done (`/deep`, debate); not yet the default for judgment questions |
-| 4 | Safe parallel editing: one editor per file, lost changes reported | partial: claims and the lost-change check for all; blocking before the edit for Claude only (Copilot can block, not wired yet; OpenCode has deny rules, not synced with claims) |
+| 4 | Safe parallel editing: one editor per file, lost changes reported | partial: the push guard (no push while issues for the pusher are open) is a Claude hook, so it only holds while Claude leads; claims and the lost-change check for all; blocking before the edit for Claude only (Copilot can block, not wired yet; OpenCode has deny rules, not synced with claims) |
 | 5 | Project memory: project per jam, `jam r` per project, notes and handoff updated | done |
 | 6 | True numbers: models and token use as reported by each CLI, "unknown" instead of a wrong value | partial: per-turn model labels are configured values for some seats; OpenCode reports no tokens for turns without tools |
-| 7 | Low friction: changes to jam apply without a restart; only relevant AIs answer | partial: pass replies are not stored, Copilot answers only when named or tasked, one auto-review per batch of commits; hooks (guard, claims, issues) run from disk and apply on save, everything in the jam process (reviewer choice, bar, pass filter) still needs a restart |
+| 7 | Low friction: changes to jam apply without a restart; only relevant AIs answer | partial: pass replies are not stored, Copilot answers only when named or tasked, one auto-review per batch of commits; Claude's hooks (guard, claims, issues; the other seats have none wired yet) run from disk and apply on save, everything in the jam process (reviewer choice, bar, pass filter) still needs a restart |
 | 8 | Anyone can install it: clean template, optional notes system, `jam --doctor` | partial: works without the notes system; no onboarding yet |
 
 ## Not goals
