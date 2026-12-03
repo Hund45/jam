@@ -52,7 +52,7 @@ test('checkedLine finds what the reviewer ran; a read-only review has none', () 
 test('ranSomething: a checked: line must name something that ran, not only reading', () => {
   for (const s of ['ran npm test (65/65)', 'node -e probe on a/b paths', 'executed `git check-ignore x`', 'tried the edge case with an empty home', 'npm test passes'])
     assert.ok(R.ranSomething(s), s);
-  for (const s of ['compared both path definitions', 'read the diff carefully', 'looked at the regex', 'tested by reading the diff', ''])
+  for (const s of ['compared both path definitions', 'read the diff carefully', 'looked at the regex', 'tested by reading the diff', 'read the script in the diff', 'looked at npm documentation', ''])
     assert.ok(!R.ranSomething(s), s);
 });
 
