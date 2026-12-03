@@ -85,6 +85,8 @@ assert.deepStrictEqual(M.needsRating(['claude'], ms, { 'claude-opus-5-5': { leve
 // legacy rating (no byModel) made by alias claude, now codex also runs Opus: still self-rated (Codex review)
 assert.deepStrictEqual(M.needsRating(['codex'], { claude: 'claude-opus-5-5', codex: 'claude-opus-5-5' }, { 'claude-opus-5-5': { level: 'strong', by: 'claude', at: '2026-11-20' } }, now), ['codex']);
 assert.strictEqual(M.parseRatings('- x-1: light | n |', 'codex', '2026-12-01', 'gpt-6-luna (medium)')['x-1'].byModel, 'gpt-6-luna');
+// Provider-qualified keys (opencode/...) must parse too: a '/' made opencode's rating fail every session (2026-12-03).
+assert.strictEqual(M.parseRatings('- opencode/deepseek-v4.1-flash-free: light | free flash tier |', 'claude', '2026-12-03')['opencode/deepseek-v4.1-flash-free'].level, 'light');
 assert.deepStrictEqual(M.pickRater(['codex', 'claude'], ['codex', 'gemini'], ms), { who: 'codex', todo: ['gemini'] });
 assert.deepStrictEqual(M.pickRater(['claude'], ['codex', 'gemini'], ms), { who: 'claude', todo: ['codex', 'gemini'] });
 assert.strictEqual(M.pickRater(['codex'], ['codex'], ms), null, 'nobody else to rate luna');
