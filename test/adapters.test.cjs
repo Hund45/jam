@@ -87,6 +87,17 @@ assert.strictEqual(A._geminiTmp.size, 0);
   assert.strictEqual(s[s.indexOf('-p') + 1], 'hi', 'short prompt inline');
   assert.strictEqual(A._geminiTmp.size, 0);
 }
+// Copilot progress shows live: commentary messages and tool starts (a board task showed nothing for 3.5 min).
+{
+  const st = { text: '' };
+  assert.deepStrictEqual(A._parse('copilot', { type: 'assistant.message', data: { phase: 'commentary', content: ' Checking the board. ' } }, st, CWD), [{ say: 'Checking the board.' }]);
+  const [t] = A._parse('copilot', { type: 'tool.execution_start', data: { toolName: 'powershell', arguments: { command: 'curl.exe -sS http://127.0.0.1:9980/' } } }, st, CWD);
+  assert.match(t.act, /^powershell  curl\.exe/);
+  assert.deepStrictEqual(A._parse('copilot', { type: 'tool.execution_start', data: { toolName: 'report_intent', arguments: { intent: 'x' } } }, st, CWD), []);
+  assert.deepStrictEqual(A._parse('copilot', { type: 'assistant.message', data: { content: '' } }, st, CWD), [], 'empty tool-call messages stay silent');
+  A._parse('copilot', { type: 'assistant.message', data: { phase: 'final_answer', content: 'done' } }, st, CWD);
+  assert.strictEqual(st.text, 'done', 'final answer still the reply');
+}
 for (const t of ['rate_limit_error', 'Rate-limit hit', 'usage_limit_reached']) assert.ok(A._looksLimited(t), t);
 
 // Deny lists for the AIs without Claude's hook (2026-12-03): enforced by the CLI, switchable with JAM_GUARD=off.
