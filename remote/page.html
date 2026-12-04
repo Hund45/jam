@@ -1,0 +1,134 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111"><title>jam</title>
+<style>
+:root{--bg:#111;--fg:#ddd;--dim:#888;--line:#2a2a2a;--acc:#aa96ff}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.45 -apple-system,system-ui,Segoe UI,Roboto,sans-serif}
+.view{display:flex;flex-direction:column;height:100dvh}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+header b{font-size:17px}.sub{color:var(--dim);font-size:13px;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#back{background:none;border:0;color:var(--acc);font-size:22px;padding:0 6px 0 0}
+#dot{width:10px;height:10px;border-radius:50%;background:#444;flex:none}#dot.busy{background:#6c6;animation:p 1s infinite alternate}
+@keyframes p{to{opacity:.35}}
+nav{display:flex;border-bottom:1px solid var(--line)}nav button{flex:1;background:none;border:0;color:var(--dim);padding:9px;font:inherit}
+nav button.on{color:var(--fg);box-shadow:inset 0 -2px var(--acc)}
+main{flex:1;overflow-y:auto;padding:8px 12px 16px;-webkit-overflow-scrolling:touch}
+.msg{margin:10px 0}.msg .h{font-size:13px;color:var(--dim);margin-bottom:2px}
+.user{background:#1d1a2b;border-radius:10px;padding:8px 10px;white-space:pre-wrap}
+.reply{white-space:pre-wrap;word-wrap:break-word}
+pre{background:#1a1a1a;padding:8px;border-radius:6px;overflow-x:auto;white-space:pre;font-size:12.5px}
+code{background:#1e1e1e;padding:0 3px;border-radius:3px;font-size:13px}
+.act{font:12.5px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:3px 0;border-bottom:1px solid #1b1b1b;word-break:break-word}
+.act i{color:var(--dim);font-style:normal}
+.mono{font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+h4{margin:16px 0 6px;color:var(--dim);font-weight:500;font-size:13px;text-transform:uppercase;letter-spacing:.5px}
+.card{background:#181818;border:1px solid #262626;border-radius:10px;padding:10px 12px;margin:8px 0}
+.card .t{display:flex;justify-content:space-between;gap:8px}.card .d{color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live{color:#6c6;font-size:13px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{border:1px solid #333;border-radius:16px;padding:6px 12px;background:#181818;color:var(--dim)}
+.chip.on{border-color:var(--acc);color:var(--fg);background:#1d1a2b}
+select{width:100%;background:#1a1a1a;color:var(--fg);border:1px solid #333;border-radius:8px;padding:9px;font:inherit}
+.btn{background:var(--acc);color:#111;border:0;border-radius:8px;padding:11px 14px;font:600 15px system-ui;width:100%;margin-top:10px}
+footer{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);padding-bottom:max(8px,env(safe-area-inset-bottom))}
+textarea{flex:1;resize:none;background:#1a1a1a;color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px;font:inherit;height:42px;max-height:140px}
+footer button{background:var(--acc);color:#111;border:0;border-radius:8px;padding:0 14px;font:600 15px system-ui}
+#stop{background:#c55;color:#fff;display:none}#stop.show{display:block}
+#login{display:flex;flex-direction:column;gap:12px;padding:40px 24px}
+#login input{font-size:28px;letter-spacing:8px;text-align:center;background:#1a1a1a;color:var(--fg);border:1px solid #333;border-radius:8px;padding:10px}
+#err{color:#e77;min-height:1.4em}#note{color:var(--dim);font-size:13px;min-height:1.2em;margin-top:6px}
+.hide{display:none!important}
+</style></head><body>
+<div id="login" class="hide"><b style="font-size:20px">jam</b><span style="color:var(--dim)">PIN: type /remote in a jam on the PC</span>
+<input id="pin" inputmode="numeric" maxlength="6" autocomplete="one-time-code"><button class="btn" id="go">sign in</button><div id="err"></div></div>
+
+<div id="home" class="view hide">
+<header><b>jam</b><span class="sub">your jams</span></header>
+<main id="hmain"></main>
+</div>
+
+<div id="jam" class="view hide">
+<header><button id="back">‹</button><span id="dot"></span><b>jam</b><span class="sub" id="who"></span></header>
+<nav><button data-t="chat" class="on">chat</button><button data-t="work">working</button><button data-t="board">board</button></nav>
+<main id="main"></main>
+<footer><textarea id="txt" placeholder="message · @name · @all · go"></textarea><button id="stop">stop</button><button id="send">send</button></footer>
+</div>
+<script>
+const COL={claude:'#d97757',codex:'#8fb3ff',gemini:'#7fc8ff',copilot:'#c4a5ff',opencode:'#9ccf8a',jam:'#888'};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+function md(s){return String(s||'').split(/```[\w-]*\n?/).map((p,i)=>i%2?'<pre>'+esc(p)+'</pre>':esc(p).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`\n]+)`/g,'<code>$1</code>')).join('')}
+const tm=t=>{const d=new Date(t);return isNaN(d)?'':d.toTimeString().slice(0,5)};
+const ago=t=>{const s=(Date.now()-t)/1000;return s<3600?Math.round(s/60)+' min ago':s<86400?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'};
+const short=p=>String(p||'').split(/[\\/]/).filter(Boolean).slice(-2).join('/');
+const name=a=>'<b style="color:'+(COL[a]||'#ccc')+'">'+esc(a)+'</b>';
+async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'X-Jam':'1','Content-Type':'application/json'},body:JSON.stringify(b)}:{cache:'no-store'});return [r.status,await r.json().catch(()=>({}))]}
+
+let view='',timer=null,H=null,pick=null,folder='';
+function show(v){view=v;for(const id of ['login','home','jam'])$(id).classList.toggle('hide',id!==v)}
+function route(){clearTimeout(timer);const m=/^#j\/(\d+)$/.exec(location.hash);if(m)openJam(m[1]);else loadHome()}
+window.onhashchange=route;
+
+// ---- home ----
+async function loadHome(){
+  const[c,j]=await api('/api/home').catch(()=>[0,{}]);
+  if(c===401)return show('login');
+  if(c!==200){$('hmain').innerHTML='<div class="card">PC not reachable</div>';show('home');timer=setTimeout(loadHome,5000);return}
+  H=j;if(!pick)pick=new Set(j.selection);if(!folder)folder=j.folders[0]||'';
+  renderHome();show('home');timer=setTimeout(loadHome,5000);
+}
+function renderHome(){
+  const j=H;let h='';
+  h+='<h4>running</h4>'+(j.running.length?j.running.map(r=>'<div class="card" onclick="location.hash=\'j/'+r.pid+'\'"><div class="t"><b>'+esc(short(r.cwd))+'</b><span class="live">● open</span></div><div class="d">'+r.members.map(name).join(', ')+'</div></div>').join(''):'<div class="d" style="color:var(--dim)">no jam open on the PC</div>');
+  h+='<h4>new jam</h4><div class="chips">'+j.ais.map(a=>'<span class="chip'+(pick.has(a)?' on':'')+'" onclick="tog(\''+a+'\')">'+esc(a)+'</span>').join('')+'</div>';
+  h+='<div style="margin-top:8px"><select id="fold" onchange="folder=this.value">'+j.folders.map(f=>'<option'+(f===folder?' selected':'')+' value="'+esc(f)+'">'+esc(short(f))+'</option>').join('')+'</select></div>';
+  h+='<button class="btn" onclick="startNew()">start on the PC</button><div id="note"></div>';
+  h+='<h4>resume</h4>'+j.sessions.map(s=>'<div class="card" onclick="resume(\''+esc(s.id)+'\','+(s.pid||0)+')"><div class="t"><b>'+esc(short(s.cwd))+'</b>'+(s.pid?'<span class="live">● open</span>':'<span class="d">'+ago(s.when)+'</span>')+'</div><div class="d">'+s.members.map(name).join(', ')+'</div><div class="d">'+esc(s.last)+'</div></div>').join('');
+  $('hmain').innerHTML=h;
+}
+function tog(a){pick.has(a)?pick.delete(a):pick.add(a);renderHome()}
+async function startNew(){
+  if(!pick.size)return;
+  const[c,j]=await api('/api/new',{ais:[...pick],cwd:folder});
+  $('note').textContent=c===200?'starting… it shows up under running in a few seconds':(j.error||'failed');
+}
+async function resume(id,pid){
+  if(pid){location.hash='j/'+pid;return}
+  if(!confirm('resume this jam on the PC?'))return;
+  const[c,j]=await api('/api/resume',{id});
+  if(c!==200)return alert(j.error||'failed');
+  if(j.pid){location.hash='j/'+j.pid;return}
+  for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,1000));const[,h]=await api('/api/home');const r=(h.running||[]).find(x=>x.id===id);if(r){location.hash='j/'+r.pid;return}}
+  alert('started, but it has not shown up yet: check the PC');
+}
+
+// ---- one jam ----
+let pid='',tab='chat',S=null,v='',stick=true;
+function openJam(p){if(p!==pid){pid=p;S=null;v='';$('main').innerHTML=''}show('jam');poll()}
+function render(){
+  if(!S)return;const m=$('main');
+  $('who').textContent=short(S.cwd)+' · '+S.members.join(', ');$('dot').className=S.busy?'busy':'';$('stop').className=S.busy?'show':'';
+  stick=m.scrollTop+m.clientHeight>=m.scrollHeight-60;
+  if(tab==='chat')m.innerHTML=S.events.map(e=>e.kind==='user'?'<div class="msg"><div class="h">you · '+tm(e.ts)+'</div><div class="user">'+esc(e.text)+'</div></div>'
+    :'<div class="msg"><div class="h">'+name(e.ai||'jam')+' '+esc(e.kind==='review'?'review':e.mode)+' · '+tm(e.ts)+'</div><div class="reply">'+md(e.text)+'</div></div>').join('');
+  else if(tab==='work')m.innerHTML='<h4>live notes</h4><div class="mono">'+esc(S.live)+'</div><h4>latest actions</h4>'+S.actions.map(a=>'<div class="act"><i>'+tm(a.t)+'</i> '+name(a.ai)+' '+esc(a.tool||a.k)+' <i>'+esc(a.text)+'</i></div>').join('');
+  else m.innerHTML='<div class="mono">'+esc(S.board||'(empty board)')+'</div>';
+  if(stick)m.scrollTop=m.scrollHeight;
+}
+async function poll(){
+  if(view!=='jam')return;
+  try{const[c,j]=await api('/j/'+pid+'/state?v='+encodeURIComponent(v));
+    if(c===401)return show('login');
+    if(c===404){alert('that jam has ended');location.hash='';return}
+    if(c===200&&!j.same){S=j;v=j.v;render()}
+    $('dot').style.outline=c===200?'':'2px solid #c55';
+  }catch{$('dot').style.outline='2px solid #c55'}
+  timer=setTimeout(poll,S&&S.busy?1500:3000);
+}
+$('back').onclick=()=>{location.hash=''};
+$('send').onclick=async()=>{const t=$('txt').value.trim();if(!t)return;$('send').disabled=true;const[c,j]=await api('/j/'+pid+'/send',{text:t}).catch(()=>[0,{}]);$('send').disabled=false;if(c===200){$('txt').value='';v='';stick=true}else alert(j.error||'not sent')};
+$('stop').onclick=()=>{if(confirm('stop the AIs?'))api('/j/'+pid+'/stop',{})};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));stick=true;render()});
+$('go').onclick=async()=>{const[c,j]=await api('/login',{pin:$('pin').value.trim()});if(c===200)route();else $('err').textContent=j.error||'failed'};
+$('pin').onkeydown=e=>{if(e.key==='Enter')$('go').click()};
+route();
+</script></body></html>

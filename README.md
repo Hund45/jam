@@ -173,6 +173,12 @@ Nothing is recorded, saved or sent anywhere.
 **Flashing:** some looks (`glitch`, the kick flashes in others) flicker with the beat. If flashing light bothers you,
 use calm looks like `bloom` or `eq`, or leave `/vibe` off.
 
+## Phone remote (opt-in)
+
+Follow and steer your jams from your phone over your Wi-Fi or Tailscale: read the chat and board, send, stop,
+resume or start a jam. Off unless you run `node remote/install.cjs`; see [remote/README.md](remote/README.md) first
+(whoever is signed in can make your AIs do anything they can do on your PC).
+
 ## Safety
 
 The AIs run with **full access**, like their own CLIs in "no approval" mode, because a background turn can't stop
