@@ -93,3 +93,33 @@ test('end to end: a real git push is stopped by the hook while the tests fail, a
   const r2 = push();
   assert.strictEqual(r2.status, 0, r2.stderr);
 });
+
+test('autoHook: on by default with a remote and a fast test; not for slow, none, no remote, or after /hooks off', () => {
+  const remote = path.join(TMP, 'auto-remote.git');
+  execFileSync('git', ['init', '-q', '--bare', remote]);
+  const withRemote = (name, files) => { const d = repo(name, files); git(d, 'remote', 'add', 'origin', remote); return d; };
+  const fast = withRemote('auto-fast', { '.jam.json': { test: 'node -e 1' } });
+  assert.strictEqual(T.autoHook(fast), 'node -e 1'); assert.strictEqual(T.hookState(fast).state, 'on');
+  assert.strictEqual(T.autoHook(fast), '');                                              // already on: nothing to do
+  assert.strictEqual(T.autoHook(repo('auto-local', { '.jam.json': { test: 'node -e 1' } })), '');   // never pushes
+  assert.strictEqual(T.autoHook(withRemote('auto-slow', { '.jam.json': { test: 'node -e 1', slow: true } })), '');
+  assert.strictEqual(T.autoHook(withRemote('auto-none', { '.jam.json': { test: 'none' } })), '');
+  const off = withRemote('auto-off', { '.jam.json': { test: 'node -e 1', slow: false } });
+  T.setHooks(off, false);
+  assert.deepStrictEqual(T.readConfig(off), { test: 'node -e 1', slow: false, hooks: false });   // other keys kept
+  assert.strictEqual(T.autoHook(off), ''); assert.strictEqual(T.hookState(off).state, 'off');
+  T.setHooks(off, true);
+  assert.strictEqual(T.readConfig(off).hooks, undefined);
+  assert.strictEqual(T.autoHook(off), 'node -e 1');
+});
+
+test('the hook lets a push through when jam is gone', () => {
+  const remote = path.join(TMP, 'gone-remote.git');
+  execFileSync('git', ['init', '-q', '--bare', remote]);
+  const d = repo('gone', { '.jam.json': { test: 'node -e "process.exit(1)"' } });
+  git(d, 'remote', 'add', 'origin', remote);
+  fs.writeFileSync(T.hookFile(d), T.hookScript(path.join(TMP, 'moved-away', 'prepush.cjs')));
+  const env = { ...process.env }; delete env.JAM_LIVE; delete env.JAM_AI; delete env.JAM_PUSHGUARD;
+  const r = spawnSync('git', ['-C', d, 'push', '-q', 'origin', 'main'], { encoding: 'utf8', env });
+  assert.strictEqual(r.status, 0, r.stderr);
+});

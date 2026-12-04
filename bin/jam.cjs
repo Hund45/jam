@@ -77,7 +77,11 @@ const projectIndex = () => projIdx ||= project.buildIndex({ handoffFile: HANDOFF
 function adoptProject(entry) {
   if (!S || S.project) return;
   const p = project.adoptFrom(entry);
-  if (p && S.adopt(p)) status.log(dim(`  project: ${p.name} · ${p.root}`));
+  if (p && S.adopt(p)) { status.log(dim(`  project: ${p.name} · ${p.root}`)); hookDefault(p.root); }
+}
+// The pre-push hook is on by default where it helps (lib/testgate.cjs autoHook); one line when jam adds it.
+function hookDefault(root) {
+  try { const cmd = testgate.autoHook(root); if (cmd) status.log(dim(`  pre-push hook on: pushes here wait for ${cmd} (and open issues); /hooks off to stop`)); } catch {}
 }
 function projectHints(text) {
   try {
@@ -367,9 +371,10 @@ const convo = evs => evs.map(fmt).filter(Boolean).join('\n\n');
 // and proposes one to the user. Slow commands (builds) run only in the pre-push hook: say so instead.
 let testAsk = '';
 function noteTestGate(root) {
+  hookDefault(root);
   if (!root || process.env.JAM_AUTOTEST === 'off') return;
   const p = testgate.plan(root);
-  if (p.slow) { status.log(jl(`    ${p.cmd} is slow: it runs before a push (/hooks on), not after each commit`)); return; }
+  if (p.slow) { if (!S.meta.slowSaid) { S.meta.slowSaid = 1; S.saveMeta(); status.log(jl(`    ${p.cmd} is slow: it runs before a push once you turn /hooks on, not after each commit`)); } return; }
   if (p.source !== 'unknown') return;
   const asked = S.meta.testAsked || (S.meta.testAsked = []);
   if (asked.some(r => project.samePath(r, root))) return;
@@ -854,7 +859,7 @@ async function autoReview(author, from, tried = [], tests = undefined) {
       live.append(S.dir, { ai: 'jam', state: `issue → ${author}`, summary: `${tests.cmd} fails after ${to.slice(0, 7)}: ${tests.tail}`, files: [root] });
       status.log(`  ${rgb([230, 150, 70], '✗')} ${dim(`${tests.cmd} fails after ${author}'s commits: ${tests.tail}`)}`);
     } else if (tests) status.log(jl(`    ${tests.cmd} passes after ${author}'s commits`));
-    else noteTestGate(root);
+    noteTestGate(root);
   }
   const onBoard = !tried.length && live.boardReviewer(readBoard(), author, S.meta.members);
   if (onBoard) { status.log(jl(`    ${onBoard}'s review task on the board covers ${author}'s ${list.length} new commit(s)`)); return; }
@@ -1281,6 +1286,7 @@ async function handle(line) {
         const sub = (arg || '').trim().toLowerCase();
         if (sub === 'on' || sub === 'off') {
           const err = sub === 'on' ? testgate.install(root) : testgate.uninstall(root);
+          if (!err) try { testgate.setHooks(root, sub === 'on'); } catch {}
           console.log(dim(err ? `  ${err}` : sub === 'on' ? `  pre-push hook on in ${root}: every push runs the tests and, inside a jam, waits for open issues` : `  pre-push hook off in ${root}`));
         }
         if (sub === 'test') { const r = await testgate.prepush(root, {}, m => console.log(dim('  ' + m))); console.log(dim(r ? `  would stop a push: ${r}` : '  a push would go through')); return true; }

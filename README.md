@@ -90,8 +90,10 @@ building on a version that is gone. `JAM_CLAIMS=off` turns the blocking off.
 - **Test gate per project.** jam runs the project's tests after each commit, before the review: the command in the
   project's `.jam.json` (`{"test": "..."}`), else a real `npm test`. `"slow": true` (an Unreal build) runs only before a
   push; `{"test": "none"}` means nothing to test. A project without either: the lead proposes a command once and saves
-  it on the user's ok. `/hooks on` adds a git pre-push hook, so every AI's push (and yours) waits for passing tests and,
-  inside a jam, for the pushing AI's open issues. `/hooks` shows the state, `/hooks test` dry-runs it, `/hooks off` removes it.
+  it on the user's ok. A git pre-push hook makes every AI's push (and yours) wait for passing tests and, inside a jam,
+  for the pushing AI's open issues. jam adds it by itself in a project with a remote and a fast test command (never over
+  an existing hook); slow ones need `/hooks on`. `/hooks off` removes it and saves `"hooks": false` in `.jam.json`, so
+  it stays off. `/hooks` shows the state, `/hooks test` dry-runs it. If jam is moved or removed, the hook lets pushes through.
 - **Open issues.** The working bar shows an AI's unanswered issues, and Claude's `git push` is refused while issues raised
   for it are unanswered (`JAM_PUSHGUARD=off` turns that off).
 - **Stalled turns.** An AI that sends nothing at all for 4 minutes (`JAM_STALL_MIN`) has its turn stopped, with a
