@@ -51,6 +51,15 @@ for (const eol of ['\n', '\r\n']) {
     const live = ['a', 'b'].map(n => path.join(path.dirname(glow.SHADER), `jam-glow.live-${n}.hlsl`));
     const saved = live.map(p => fs.existsSync(p) ? { data: fs.readFileSync(p), st: fs.statSync(p) } : null);
     try {
+      const ecoCopy = glow.reloadGlow(undefined, undefined, true).join('\n').match(/jam-glow\.live-([ab])\.hlsl/);
+      assert.ok(ecoCopy, 'eco reload writes a live shader');
+      const ecoPath = live[ecoCopy[1] === 'a' ? 0 : 1];
+      assert.match(fs.readFileSync(ecoPath, 'utf8'), /^#define JAM_CLOCK 1\r?$/m, 'eco live shader uses jam clock');
+      const smoothCopy = glow.reloadGlow(undefined, undefined, false).join('\n').match(/jam-glow\.live-([ab])\.hlsl/);
+      assert.ok(smoothCopy, 'smooth reload writes a live shader');
+      const smoothPath = live[smoothCopy[1] === 'a' ? 0 : 1];
+      assert.doesNotMatch(fs.readFileSync(smoothPath, 'utf8'), /^#define JAM_CLOCK\b/m, 'smooth live shader omits jam clock');
+
       glow.offGlow();
       const s1 = fs.readFileSync(f, 'utf8');
       const paths = s1.match(/"experimental\.pixelShaderPath":\s*"[^"]+"/g) || [];
