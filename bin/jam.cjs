@@ -424,6 +424,7 @@ function considerFresh(ai) {
 function idleCheck(ai) {
   const p = S.provider(ai);
   if (!p.sessionId || !live.idleFresh(ai, p.lastEnd, p.ctx)) return;
+  if (String(p.lastState || '').startsWith('INCOMPLETE')) return;      // unfinished work stays in its session (codex review)
   if (live.freshBlocker({ board: readBoard(), members: S.meta.members, ai, openIssues: Object.values(openFor(ai)).reduce((a, b) => a + b, 0), goRound: !!goRound })) return;
   startFresh(ai, `idle ${Math.round((Date.now() - p.lastEnd) / 60000)} min with ${fmtK(p.ctx)} context, its prompt cache has expired`);
 }
