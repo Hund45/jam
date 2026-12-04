@@ -1094,7 +1094,7 @@ async function handle(line) {
           status.eco = first === 'eco';
           if (glowActive()) try { require('../lib/glow.cjs').reloadGlow(status.preset, labVariant(), status.eco); } catch {}
           if (audioStop) status.setVibeEnabled(true);                // restart the tick at the new rate
-          status.log(dim(`  vibe ${first}: ${status.eco ? "the glow moves with jam's clock (~60 Hz, much less GPU)" : 'the glow moves at the monitor rate (smoothest, more GPU)'}`));
+          status.log(dim(`  vibe ${first}: ${status.eco ? "the glow moves with jam's clock (~60 Hz, much less GPU)" : 'the glow moves at the monitor rate (smoothest, more GPU)'}${audioStop ? '' : ' · saved, starts with /vibe on'}`));
           return true;
         }
         // "/vibe allienlab 1" (a typo) became the audio device, so no audio came in and the glow stayed dark while the
