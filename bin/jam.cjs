@@ -407,14 +407,17 @@ function startFresh(ai, why) {
   recordAgreed(ai);
   S.saveMeta();
 }
-// End of a turn: suggest /fresh when one model call of this seat reads CTX_OFFER+ and nothing of it is open.
+// End of a turn: suggest /fresh when one model call of this seat reads CTX_OFFER+ and nothing of it is open;
+// past CTX_AUTO reset it right away (same blockers).
 function considerFresh(ai) {
   const p = S.provider(ai);
-  if (!p.sessionId || !live.offerFresh(p.ctx, p.offered)) return;
+  const auto = live.autoFresh(p.ctx);
+  if (!p.sessionId || (!auto && !live.offerFresh(p.ctx, p.offered))) return;
   const block = live.freshBlocker({ board: readBoard(), members: S.meta.members, ai, openIssues: Object.values(openFor(ai)).reduce((a, b) => a + b, 0), goRound: !!goRound });
   if (block) return;                                            // asked again at a later turn end
   const st = p.lastState || '';
   if (st.startsWith('INCOMPLETE')) return;                      // unfinished work stays in its session (codex review)
+  if (auto) { startFresh(ai, `reads ${fmtK(p.ctx)} context per model call (auto reset at ${fmtK(live.CTX_AUTO)})`); return; }
   p.offered = p.ctx; S.saveMeta();
   status.log(jl(`    ${ai} reads ${fmtK(p.ctx)} context per model call (every tool call re-reads it). /fresh ${ai} starts it fresh with the brief, board, recent messages + its state:`));
   status.log(dim(`      ${st.slice(0, 220) || '(no state line)'}`) + '');

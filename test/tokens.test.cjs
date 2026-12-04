@@ -75,7 +75,14 @@ test('idle fresh: only past the cache life, with enough context, for seats whose
 test('state line: done line, files, and INCOMPLETE when files were written without one', () => {
   assert.deepStrictEqual(L.stateLine({ files: ['a.js'], text: 'did x\n\ndone: built a (a.js)' }), { text: 'built a (a.js) · files: a.js', incomplete: false });
   assert.deepStrictEqual(L.stateLine({ files: ['a.js', 'b.js'], text: 'Halfway: a done, b next.' }), { text: 'INCOMPLETE: Halfway: a done, b next. · files: a.js, b.js', incomplete: true });
-  assert.strictEqual(L.stateLine({ text: 'Just an answer.' }).text, 'Just an answer.');
+  assert.deepStrictEqual(L.stateLine({ text: 'Just an answer.' }), { text: 'no open work (last turn: chat answer)', incomplete: false });
+  assert.strictEqual(L.stateLine({ text: 'ok\ndone: reviewed x' }).text, 'reviewed x');
+});
+
+test('auto reset only from CTX_AUTO per call', () => {
+  assert.strictEqual(L.autoFresh(299000), false);
+  assert.strictEqual(L.autoFresh(300000), true);
+  assert.strictEqual(L.autoFresh(undefined), false);
 });
 
 test('full rules: new session, changed rules, every 12 turns, after a compaction', () => {
