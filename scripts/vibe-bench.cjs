@@ -32,7 +32,8 @@ function settle(maxSecs = 20) {
   for (let i = 0; i < maxSecs; i++) {
     try { r.push(wtShare(1)); } catch { continue; }                   // a sample taken mid-switch can be invalid
     const l = r.slice(-3);
-    if (l.length === 3 && Math.max(...l) - Math.min(...l) <= 5) return true;
+    // at least 6 s in, so the idle plateau before the terminal loads the shader (2-4%) does not pass (opencode)
+    if (i >= 5 && l.length === 3 && Math.max(...l) - Math.min(...l) <= 5) return true;
   }
   return false;
 }

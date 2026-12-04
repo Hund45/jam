@@ -194,19 +194,6 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   // taller) over the bottom 20% only: jam's footer data row and its latest lines are there. With no jam row on
   // screen (a plain tab, or vibe on without audio) every pixel runs the whole scan for nothing: whole height at 5 px
   // = 576 reads and a 2070 Super at 90%; bottom 60% = 192 reads, still 26 points of 31% (2026-12-04, measured).
-  // Gate: is jam on screen at all? 16 reads issued together (no loop waiting on a read): the centre column over the
-  // bottom ~70 px (jam's data row is its bottom line while the glow runs, also in its scroll view) and the first
-  // column over the bottom ~290 px (every jam line carries a tag cell there). None = nothing to draw: return before
-  // the scan. Measured full screen 2560x1440 on a 2070 Super (2026-12-04): with no jam row (no music playing, or a
-  // plain tab) the scan alone held the GPU at ~70%; a shader that only reads Time costs 16%. In a third-size window
-  // the same case was ~6%, which is why an earlier test of this gate found nothing to win.
-  bool onScreen = false;
-  [unroll] for (int gi = 0; gi < 8; gi++) {
-    float3 gc = shaderTexture.SampleLevel(samplerState, float2(0.5, 1.0 - (2 + gi * 9) * px.y), 0).rgb;
-    float3 gf = shaderTexture.SampleLevel(samplerState, float2(2.5 * px.x, 1.0 - (2 + gi * 36) * px.y), 0).rgb;
-    onScreen = onScreen || isAny(gc) || isAny(gf);
-  }
-  if (!onScreen) return col;
   float rowY = -1.0, kind = 0.0;                     // kind: 1 data, 2 ambient marker, 3 off
   // Four rows per round: their 8 reads are independent, so the GPU overlaps them instead of waiting on one read
   // after another; the checks still go bottom-up, so the result is the same. This scan was the largest shared cost
