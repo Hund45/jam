@@ -1099,7 +1099,7 @@ async function handle(line) {
         if (audioStop) audioStop();
         if (status.vibe) status.setVibeEnabled(false);
         const glow = glowActive();                                  // inside the Windows Terminal jam profile: shader glow
-        if (glow) try { const g = require('../lib/glow.cjs'); if (g.glowStale() || g.livePreset() !== status.preset) g.reloadGlow(status.preset); } catch {}   // pick up shader edits
+        if (glow) try { const g = require('../lib/glow.cjs'); if (g.glowStale() || g.livePreset() !== status.preset) g.reloadGlow(status.preset, labVariant()); } catch {}   // pick up shader edits; the off copy has no LAB_VARIANT, so pass the chosen one (opencode review)
         status.log(dim(`  vibe on · ${deviceLabel(audioDevice)}${glow ? ' · shader glow' : ' · meter (for the glow: jam --setup-glow, then open the jam tab)'}`));
         status.setVibeEnabled(true);
         if (status.setGlow) status.setGlow(glow);

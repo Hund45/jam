@@ -45,6 +45,27 @@ for (const eol of ['\n', '\r\n']) {
   assert.ok(/"defaults"[\s\S]*pixelShaderPath[\s\S]*"list"/.test(s), '--all-tabs puts the shader in the defaults');
   if (eol === '\r\n') assert.ok(!/[^\r]\n/.test(s), 'line endings stay CRLF');
 
+  // /vibe off (opencode review): every jam shader path (defaults AND the jam profile) moves to the off copy; the JSON
+  // still parses; a second call flips to the other copy. offGlow writes the real live copies, so keep and restore them.
+  {
+    const live = ['a', 'b'].map(n => path.join(path.dirname(glow.SHADER), `jam-glow.live-${n}.hlsl`));
+    const saved = live.map(p => fs.existsSync(p) ? { data: fs.readFileSync(p), st: fs.statSync(p) } : null);
+    try {
+      glow.offGlow();
+      const s1 = fs.readFileSync(f, 'utf8');
+      const paths = s1.match(/"experimental\.pixelShaderPath":\s*"[^"]+"/g) || [];
+      assert.strictEqual(paths.length, 2, 'defaults and jam profile');
+      const copy1 = /live-([ab])\.hlsl/.exec(paths[0])[1];
+      assert.ok(paths.every(p => p.includes(`jam-glow.live-${copy1}.hlsl`)), 'both point at the off copy');
+      JSON.parse(s1.replace(/^\s*\/\/.*$/gm, ''));
+      assert.ok(!/Time\s*[^;]*[*+]/.test(fs.readFileSync(live[copy1 === 'a' ? 0 : 1], 'utf8').split('main(')[1]), 'off shader does not use Time');
+      glow.offGlow();
+      assert.ok(fs.readFileSync(f, 'utf8').includes(`jam-glow.live-${copy1 === 'a' ? 'b' : 'a'}.hlsl`), 'second call flips the copy');
+    } finally {
+      live.forEach((p, i) => { if (saved[i]) { fs.writeFileSync(p, saved[i].data); fs.utimesSync(p, saved[i].st.atime, saved[i].st.mtime); } else fs.rmSync(p, { force: true }); });
+    }
+  }
+
   glow.removeGlow();
   assert.strictEqual(fs.readFileSync(f, 'utf8'), orig, 'remove restores the file exactly');
   assert.ok(/no jam settings/.test(glow.removeGlow()[0]), 'second remove is a no-op');
