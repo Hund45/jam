@@ -181,12 +181,16 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   float2 px = 1.0 / Resolution;
   float3 bgc = Background.rgb;
 
-  // Find the lowest jam row on screen: scan up from the bottom in 5 px steps at the centre column (same for every
-  // pixel, cached). A data row carries live music. A marker row (jam's spacer lines while /vibe is on) = this is jam
-  // scrolled back: show the calm ambient layer instead of switching off. An off row (/vibe off) = no glow.
+  // Find the lowest jam row on screen: scan up from the bottom at the centre column. A data row carries live music. A
+  // marker row (jam's spacer lines while /vibe is on) = this is jam scrolled back: show the calm ambient layer instead
+  // of switching off. An off row (/vibe off) = no glow.
+  // Every pixel repeats this scan (a pixel shader cannot share it), so it must stay short: 9 px steps (rows are
+  // taller) over the bottom 60% only, where jam's rows are. It used 5 px steps over the whole height: with no jam row
+  // on screen that was ~576 reads per pixel, and a 2070 Super sat at 90% for an empty tab (2026-12-04).
   float rowY = -1.0, kind = 0.0;                     // kind: 1 data, 2 ambient marker, 3 off
-  [loop] for (int i = 0; i < 600; i++) {
-    float y = 1.0 - (i * 5 + 2) * px.y;
+  int scanN = (int)(Resolution.y * 0.6 / 9.0);
+  [loop] for (int i = 0; i < scanN; i++) {
+    float y = 1.0 - (i * 9 + 2) * px.y;
     if (y <= 0.0) break;
     float3 s = shaderTexture.SampleLevel(samplerState, float2(0.5, y), 0).rgb;
     if (isData(s)) { rowY = y; kind = 1.0; break; }

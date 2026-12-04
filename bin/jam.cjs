@@ -1089,7 +1089,10 @@ async function handle(line) {
           audioStop = null;
           status.setVibeEnabled(false);
           if (status.setGlow) status.setGlow(false);
-          if (glowActive()) status.log(markerLine('off'));   // tells the shader: no ambient glow below this point
+          if (glowActive()) {
+            status.log(markerLine('off'));   // tells the shader: no ambient glow below this point
+            try { require('../lib/glow.cjs').offGlow(); } catch {}   // and unloads it: off costs (almost) no GPU
+          }
           status.log(dim('  vibe off'));
           return true;
         }
