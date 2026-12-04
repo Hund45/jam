@@ -24,6 +24,10 @@ static float gTime = 0.0;
 #define Time gTime
 #endif
 
+// The live data row's span in uv (top, bottom), one pixel line wider on each side: the terminal blends the row's
+// edge lines with its neighbours, so they are not jam's exact colours, stayed visible as a slim spectrum line and
+// bounce moved it like text (2026-12-04). Set once the row is found; (-1, -1) = none.
+static float2 gRow = float2(-1.0, -1.0);
 #define TOL      (2.5 / 255.0)
 #define STRENGTH 0.40            // overall glow: calm by default
 #ifndef LAB_VARIANT
@@ -84,6 +88,7 @@ float3 tsamp(float2 uv, float3 bgc) {
   // exactly one pixel, never a blend: a blend of jam's blue marker cells with their neighbours no longer reads
   // as a marker and leaked as blue ghost dots
   uv = (floor(uv * Resolution) + 0.5) / Resolution;
+  if (uv.y > gRow.x && uv.y < gRow.y) return bgc;    // jam's data row and its blended edge lines are never text
   float3 s = shaderTexture.SampleLevel(samplerState, uv, 0).rgb;
   return isAny(s) ? bgc : s;
 }
@@ -238,6 +243,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float top = rowY - runLen(float2(0.5, rowY), float2(0, -px.y), 48, 0) * px.y;
     float bot = rowY + runLen(float2(0.5, rowY), float2(0, px.y), 8, 0) * px.y;
     rowY = (floor(0.5 * (top + bot) / px.y) + 0.5) * px.y;
+    gRow = float2(top - 1.5 * px.y, bot + 1.5 * px.y);
   }
   // Cell width: the data row's first cell (kick counter) spans [0, cw0) px. Needed for the clock before any animation.
   float cw0 = 0.0;
@@ -254,7 +260,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       gTime = (round(c0.r * 255.0) + round(c1.r * 255.0) * 256.0 + round(c2.r * 255.0) * 65536.0) * 0.004;
   }
 #endif
-  if (isAny(col.rgb)) col.rgb = bgc;                 // jam's data and marker cells are never shown as such (the data row was visible)
+  if (isAny(col.rgb) || (tex.y > gRow.x && tex.y < gRow.y)) col.rgb = bgc;   // jam's data and marker cells are never shown as such (the data row was visible)
   if (kind == 3.0) return col;
   // jam's prompt box (the band-grey rows you type in) is a clean zone in every preset: no glow, no tint, nothing
   // moves. White text on grey showed every bit of light and noise. A band row is band-grey at the right edge.
