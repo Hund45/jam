@@ -87,6 +87,9 @@ building on a version that is gone. `JAM_CLAIMS=off` turns the blocking off.
 - **Track record.** `/record` shows, per model and across all your jams, how many of its issues turned out real
   (answered "fixed →") or not ("rejected →"). A model with at least 4 answered issues and under 40% real is skipped
   as reviewer while another AI can review.
+- **Done when.** A board task can say when it counts as done (`| done when: npm test passes and /hooks shows on |`). jam's
+  automatic review hands that to the reviewer, which checks it first and ends with `done when: met` or `not met (...)`,
+  then looks for other problems: two questions, not one (from mattpocock/skills' to-tickets and code-review).
 - **Test gate per project.** jam runs the project's tests after each commit, before the review: the command in the
   project's `.jam.json` (`{"test": "..."}`), else a real `npm test`. `"slow": true` (an Unreal build) runs only before a
   push; `{"test": "none"}` means nothing to test. A project without either: the lead proposes a command once and saves

@@ -311,7 +311,7 @@ const GO_END = /(?<!\b(?:the|a|my|your|give|say|said)\s+["']?)\bgo[!.\s"']*$/i;
 const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && (GO.test(t) || GO_END.test(t)); };
 
 const GO_LINES = {
-  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | todo" (your own line: "| doing"). A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
+  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | done when: <a result another AI can check, e.g. npm test passes and /hooks shows on> | todo" (your own line: "| doing"). The reviewer checks the work against done when. A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
   'go-follow': '\nThe user said go. The lead has written the split onto the jam board (below). Do only the tasks the board gives you, and do not edit files the board gives to another AI. If the board gives you nothing, say so in one line and stop. If your task waits on another AI ("AFTER ...") that has not written its done line in the live notes yet, do not poll, sleep or wait: say in one line what you wait for and end your turn; jam starts you again when it is done. End your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
   go: '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Keep the jam board (below) current and stay in the files it gives you. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
 };
@@ -876,7 +876,9 @@ async function autoReview(author, from, tried = [], tests = undefined) {
     status.log(jl(`    ${list.length} new commit(s), but no other AI with usage left to review them`)); return;
   }
   S.meta.reviewRot = pick.rot; S.saveMeta();
-  const text = review.reviewText({ author, reviewer: pick.ai, root, from, to, list, tests });
+  let goal = null;
+  try { goal = live.taskGoal(readBoard(), author); } catch {}
+  const text = review.reviewText({ author, reviewer: pick.ai, root, from, to, list, tests, goal });
   const ev = S.add({ kind: 'review', ai: pick.ai, author, text });
   status.log(jl(`    ${pick.ai} reviews ${author}'s ${list.length} new commit(s)`));
   lane(pick.ai).pending.push({ ev, text: 'review', think: false, images: [], mode: 'quick', review: { author, range: `${from.slice(0, 7)}..${to.slice(0, 7)}`, from, tried, tests } });
