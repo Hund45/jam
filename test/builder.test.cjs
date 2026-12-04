@@ -43,3 +43,24 @@ test('doneOnBoard: an old done line does not make an AI done while a new task of
   const loop = '- claude: effect | files: a | done\n- codex: AFTER claude, panel | files: b | doing\n- claude: AFTER codex, final review | files: none | doing';
   assert.ok(L.doneOnBoard(loop, members).has('claude'), 'a waiting line of its own does not hold the others');
 });
+
+test('doneOnBoard: a waiting task whose deps are done is open (kaleidoscope run, 2026-12-04)', () => {
+  const b = ['- codex: old panel | files: TD | done', '- copilot: old check | files: none | done',
+    '- claude: kaleidoscope | files: TD | done',
+    '- codex (light model): AFTER claude, on-screen panel | files: TD | doing',
+    '- copilot (light model): AFTER codex, glow pass | files: TD | doing'].join('\n');
+  const d = L.doneOnBoard(b, members);
+  assert.ok(d.has('claude'));
+  assert.ok(!d.has('codex'), 'old done lines do not make codex done while its panel is open');
+  assert.ok(d.has('copilot'), 'copilot still waits for codex, so its line is not open yet');
+  const ready = L.readyToResume(L.waits(b, members), { finished: {}, ends: {}, starts: {}, held: new Set(['copilot']), boardDone: d });
+  assert.deepStrictEqual(ready, [], 'copilot is not released');
+  const d2 = L.doneOnBoard(b.replace('on-screen panel | files: TD | doing', 'on-screen panel | files: TD | done'), members);
+  assert.ok(d2.has('codex') && !d2.has('copilot'), 'once codex is done, copilot\'s task is open');
+});
+
+test('readyToResume: a dep that is still running is not done', () => {
+  const r = { finished: { codex: 1 }, ends: { codex: 1 }, starts: {}, held: new Set(['copilot']), boardDone: new Set(['codex']) };
+  assert.deepStrictEqual(L.readyToResume(new Map([['copilot', ['codex']]]), r, a => a === 'codex'), []);
+  assert.strictEqual(L.readyToResume(new Map([['copilot', ['codex']]]), r, () => false).length, 1);
+});
