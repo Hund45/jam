@@ -94,3 +94,14 @@ test('full rules: new session, changed rules, every 12 turns, after a compaction
   assert.strictEqual(L.needFullRules({ ...base, ctx: 40000, prevCtx: 300000 }), true, 'context halved: the CLI compacted');
   assert.notStrictEqual(L.hashText('a'), L.hashText('b'));
 });
+
+test('extra claude seats: own name, claude CLI underneath, --model flag', () => {
+  const A = require('../lib/adapters.cjs');
+  assert.strictEqual(A.cliOf('haiku'), 'claude');
+  assert.strictEqual(A.cliOf('codex'), 'codex');
+  const a = A._argv('haiku', { cwd: '.' });
+  assert.ok(a.includes('-p') && a[a.indexOf('--model') + 1] === 'claude-haiku-5-5');
+  assert.ok(!A._argv('claude', { cwd: '.' }).includes('--model'));
+  assert.strictEqual(A.configModel('sonnet'), 'claude-sonnet-5-5');
+  assert.strictEqual(A.prettyModel(A.configModel('haiku')), 'Haiku 5.5');
+});

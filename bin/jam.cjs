@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { grabClipboardImages } = require('../lib/clipimg.cjs');
 const { glowActive } = require('../lib/glow.cjs');
-const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin, resetBackend } = require('../lib/adapters.cjs');
+const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin, resetBackend, cliOf } = require('../lib/adapters.cjs');
 const STALL_MS = (Number(process.env.JAM_STALL_MIN) || 4) * 60000;   // no output at all from a CLI this long: stop the turn
 const { Session, prefs } = require('../lib/store.cjs');
 const live = require('../lib/live.cjs');
@@ -426,7 +426,7 @@ function considerFresh(ai) {
 // fresh instead when nothing of it is open.
 function idleCheck(ai) {
   const p = S.provider(ai);
-  if (!p.sessionId || !live.idleFresh(ai, p.lastEnd, p.ctx)) return;
+  if (!p.sessionId || !live.idleFresh(cliOf(ai), p.lastEnd, p.ctx)) return;
   if (String(p.lastState || '').startsWith('INCOMPLETE')) return;      // unfinished work stays in its session (codex review)
   if (live.freshBlocker({ board: readBoard(), members: S.meta.members, ai, openIssues: Object.values(openFor(ai)).reduce((a, b) => a + b, 0), goRound: !!goRound })) return;
   startFresh(ai, `idle ${Math.round((Date.now() - p.lastEnd) / 60000)} min with ${fmtK(p.ctx)} context, its prompt cache has expired`);
@@ -505,7 +505,7 @@ async function runJob(j, { hold = false, handles }) {
   let rawSeen = false, stalled = false;                          // stall: the CLI sent nothing at all since the turn began
   const h = runTurn(j.ai, j.prompt, { sessionId: j.sessionId, cwd: S.meta.cwd, effort: j.effort, images: j.images,
     base: tot && tot.id === j.sessionId ? tot : null,
-    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai, JAM_SESSION: S.dir }, onRaw: e => { rawSeen = true; for (const x of actlog.describe(j.ai, e, rawSt)) { actLog(j.ai, x); adoptProject(x); claimEdits(j.ai, x, edited); } }, onEvent: ev => {
+    env: { JAM_LIVE: logLive ? liveF : '', JAM_AI: j.ai, JAM_SESSION: S.dir }, onRaw: e => { rawSeen = true; for (const x of actlog.describe(cliOf(j.ai), e, rawSt)) { actLog(j.ai, x); adoptProject(x); claimEdits(j.ai, x, edited); } }, onEvent: ev => {
     lastAt = Date.now();
     if (ev.kind === 'say') {
       const t = ev.text.trim();
@@ -569,7 +569,7 @@ async function runJob(j, { hold = false, handles }) {
   // so only later lines are repeated; the others get everything written since their turn started.
   if (j.live !== false) {
     let seen = liveAt;
-    if (j.ai === 'claude') try { seen = Math.max(liveAt, Number(fs.readFileSync(liveF + '.claude.seen', 'utf8')) || 0); } catch {}
+    if (cliOf(j.ai) === 'claude') try { seen = Math.max(liveAt, Number(fs.readFileSync(`${liveF}.${j.ai}.seen`, 'utf8')) || 0); } catch {}
     S.provider(j.ai).liveSeen = seen;
   }
   const lines = String(r.text || '').split('\n').map(l => l.replace(/^[#>*\s-]+/, '').replace(/\*\*/g, '').trim());
@@ -663,7 +663,7 @@ function watchWrite(ai, text) {                                    // returns th
   const w = live.writtenFile(text);                                 // also agy's write_file / replace_file_content
   if (!w) return null;
   const file = path.basename(w).toLowerCase();
-  if (ai === 'claude' && process.env.JAM_CLAIMS !== 'off') return w;   // its hook refuses such edits (lib/claimhook.cjs)
+  if (cliOf(ai) === 'claude' && process.env.JAM_CLAIMS !== 'off') return w;   // its hook refuses such edits (lib/claimhook.cjs)
   const owner = live.conflictOwner(readBoard(), S.meta.members, ai, file);   // tasks waiting AFTER ai don't count
   if (!owner || warned.has(ai + '|' + file)) return w;
   warned.add(ai + '|' + file);
@@ -677,7 +677,7 @@ function watchWrite(ai, text) {                                    // returns th
 function claimEdits(ai, entry, edited) {
   for (const p of project.editedPaths(entry)) {
     const h = claims.holder(S.dir, { board: readBoard(), members: S.meta.members, ai, file: p, cwd: S.meta.cwd });
-    if (ai === 'claude' && h && process.env.JAM_CLAIMS !== 'off') continue;   // refused by its hook: not an edit
+    if (cliOf(ai) === 'claude' && h && process.env.JAM_CLAIMS !== 'off') continue;   // refused by its hook: not an edit
     edited.add(p);
     if (!h) { try { claims.claim(S.dir, ai, p, S.meta.cwd); } catch (e) { status.log(dim(`  claim of ${path.basename(p)} skipped: ${e.message}`)); } continue; }
     const file = path.basename(p).toLowerCase();
@@ -1350,7 +1350,7 @@ async function start() {
     const sel = prefs.get().selection || ['claude', 'codex'];
     const keys = Object.keys(AIS);
     // an AI whose CLI is not installed shows as such and cannot be picked (jam --doctor says how to add it)
-    const usage = await Promise.all(keys.map(k => findBin(k === 'gemini' ? 'agy' : k) ? usageCheck(k) : { go: false, missing: true, line: 'not installed · jam --doctor' }));
+    const usage = await Promise.all(keys.map(k => findBin(cliOf(k) === 'gemini' ? 'agy' : cliOf(k)) ? usageCheck(k) : { go: false, missing: true, line: 'not installed · jam --doctor' }));
     const items = keys.map((k, i) => ({ key: k, meta: AIS[k], model: prettyModel(configModel(k)), usage: usage[i], checked: sel.includes(k) && usage[i].go }));
     const r = await ui.picker(items, { canResume: !!last });
     if (r.action === 'quit') process.exit(0);
