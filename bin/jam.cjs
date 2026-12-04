@@ -296,7 +296,7 @@ const GO_END = /\bgo[!.\s]*$/i;
 const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && (GO.test(t) || GO_END.test(t)); };
 
 const GO_LINES = {
-  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | doing". A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | doing"); jam starts that AI again once they are done. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
+  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | todo" (your own line: "| doing"). A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
   'go-follow': '\nThe user said go. The lead has written the split onto the jam board (below). Do only the tasks the board gives you, and do not edit files the board gives to another AI. If the board gives you nothing, say so in one line and stop. If your task waits on another AI ("AFTER ...") that has not written its done line in the live notes yet, do not poll, sleep or wait: say in one line what you wait for and end your turn; jam starts you again when it is done. End your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
   go: '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Keep the jam board (below) current and stay in the files it gives you. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
 };
@@ -323,7 +323,7 @@ Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conv
 Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.
 If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.
 While you work with tools, keep the user posted like in your own CLI: before each step write one short plain line of text, e.g. "Checking whether the repo is in sync." or "Found it: the label ignores members; fixing that next." The user sees these live; the final reply still sums it up.
-Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${ai === S.meta.lead ? handoff.handoffLine(HANDOFF) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' + live.oneBuilderLine(ai, roundBuilder()) + ' Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' + (S.meta.members.length > 1 ? ' Add what the others are likely to miss (a disagreement, a correction, a risk, a fact); if you would only agree with or repeat the conversation, reply with just: pass.' : '') : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${ai === S.meta.lead ? handoff.handoffLine(HANDOFF) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' + live.oneBuilderLine(ai, roundBuilder()) + ' Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' + (S.meta.members.length > 1 ? ' Add what the others are likely to miss (a disagreement, a correction, a risk, a fact); if you would only agree with or repeat the conversation, reply with just: pass. If you are not the lead, keep it to three short lines unless the user asks you for more.' : '') : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
 }
 
 function fmt(e) {
@@ -589,7 +589,8 @@ function workEnd() {
 const boardFile = () => path.join(S.dir, 'board.md');
 const readBoard = () => { try { return fs.readFileSync(boardFile(), 'utf8').trim(); } catch { return ''; } };
 const boardMtime = () => { try { return fs.statSync(boardFile()).mtimeMs; } catch { return 0; } };
-const boardBlock = () => { const b = live.boardForPrompt(readBoard()); return `--- board (${boardFile()}) ---\n${b || '(empty)'}\n`; };
+const BOARD_STATES = 'line ends: todo = ready, jam starts it once its AFTER deps are done; hold = parked, starts only when the user says go (use it for resets and for plans the user has not approved); doing = jam writes it when the AI starts; done = finished, releases the next';
+const boardBlock = () => { const b = live.boardForPrompt(readBoard()); return `--- board (${boardFile()}; ${BOARD_STATES}) ---\n${b || '(empty)'}\n`; };
 const warned = new Set();
 function watchWrite(ai, text) {                                    // returns the written file (for live.md), or null
   const w = live.writtenFile(text);                                 // also agy's write_file / replace_file_content
@@ -637,6 +638,21 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
   }
   const ev = S.add({ kind: 'user', text, to: targets, mode: 'quick', ...projectHints(text), ...(images.length ? { images } : {}) });
   const mode = targets.length > 1 ? (isGo(text) ? 'go' : 'parallel') : 'quick';
+  // "go" wakes parked tasks: every "| hold" becomes "| todo", and the board round starts the ready ones (the AIs this
+  // message goes to get it as their own turn anyway, so they are not started a second time).
+  if (isGo(text)) {
+    const b0 = readBoard(), b1 = live.armHolds(b0);
+    if (b1 !== b0) {
+      try { fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}
+      status.log(jl('    go: the parked board tasks are ready now'));
+      if (mode !== 'go') {
+        const r = newRound('board', ev.seq), W = live.waits(b1, S.meta.members);
+        for (const a of W.keys()) if (!targets.includes(a)) r.held.add(a);
+        r.multi = true;
+        setImmediate(resumeWaiting);
+      }
+    }
+  }
   const enqueue = (ai, m) => {
     const l = lane(ai);
     l.pending.push({ ev, text, think, images, mode: m });
@@ -659,7 +675,7 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
         const held = live.heldAtLaunch(W, rest, live.doneOnBoard(board, S.meta.members));
         for (const ai of held) goRound.held.add(ai);
         if (held.length) status.log(jl('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
-        for (const ai of rest) if (!held.includes(ai)) enqueue(ai, 'go-follow');
+        for (const ai of rest) if (!held.includes(ai)) { try { const b0 = readBoard(), b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {} enqueue(ai, 'go-follow'); }
       });
       goRound.multi = true;                                          // several AIs share the work: final check at the end
     }
@@ -728,6 +744,7 @@ function resumeWaiting() {
     for (const d of deps) if (!(goRound.finished[d] >= (goRound.starts[d] || 0))) goRound.finished[d] = now - 1;
     goRound.held.delete(ai); goRound.starts[ai] = now;              // one start per finish, even if this turn fails
     const ev = S.add({ kind: 'resume', ai, deps });
+    try { const b0 = readBoard(), b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}   // jam writes doing
     status.log(jl(`    ${deps.join(' and ')} finished; ${ai} picks up its task now`));
     lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
     runLane(ai);

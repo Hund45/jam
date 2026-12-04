@@ -76,3 +76,22 @@ test('readyToResume: a dep that is still running is not done', () => {
   assert.deepStrictEqual(L.readyToResume(new Map([['copilot', ['codex']]]), r, a => a === 'codex'), []);
   assert.strictEqual(L.readyToResume(new Map([['copilot', ['codex']]]), r, () => false).length, 1);
 });
+
+test('board states: hold never starts and holds its followers; go arms it; jam writes doing; done closes todo', () => {
+  const b = ['- claude: effect | files: TD | done',
+    '- codex: AFTER claude, panel | files: TD | hold',
+    '- copilot: AFTER codex, glow | files: TD | todo'].join('\n');
+  assert.deepStrictEqual([...L.waits(b, members).keys()], ['copilot'], 'a hold line is never started');
+  assert.ok(!L.doneOnBoard(b, members).has('codex'), 'a parked task is still open');
+  const r = { finished: {}, ends: {}, starts: {}, held: new Set(['copilot']), board: b, members };
+  assert.deepStrictEqual(L.readyToResume(L.waits(b, members), r), [], 'copilot waits for the parked codex');
+  const armed = L.armHolds(b);
+  assert.match(armed, /panel \| files: TD \| todo$/m);
+  assert.deepStrictEqual(L.readyToResume(L.waits(armed, members), { ...r, held: new Set(['codex', 'copilot']), board: armed }).map(x => x.ai), ['codex']);
+  const doing = L.markDoing(armed, 'codex', members);
+  assert.match(doing, /panel \| files: TD \| doing$/m);
+  assert.strictEqual(L.markDoing(doing, 'copilot', members), doing, 'copilot\'s dep is not done: no doing yet');
+  assert.match(L.markDone(doing, 'codex', members), /panel \| files: TD \| done$/m);
+  assert.match(L.markDone(L.markDone(doing, 'codex', members), 'copilot', members), /glow \| files: TD \| done$/m, 'todo -> done, no "todo | done"');
+  assert.strictEqual(L.markDone(b, 'codex', members), b, 'a parked task is not closed by a turn ending');
+});
