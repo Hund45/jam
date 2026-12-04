@@ -648,6 +648,23 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float zz = 0.05 + 1.4 * z;
       // each orb listens to one part (equal shares, neighbours differ): 0 kick, 1 snare, 2 hat, 3 bass
       int role = k2 & 3;
+      // Cull before the audio reads: the orb's radius depends on its level l (0..1), so test with the largest it can
+      // be (l = 1). An orb too far from this pixel for disc, halo, trail or flare streak is skipped without its 3
+      // reads; the exact test below still runs with the real radius, so the look is unchanged. Most of the 24 orbs
+      // are far from any given pixel (2026-12-04: bloom was the cost, not the row scan).
+      float growM = role == 0 ? 1.0 + 0.45 * pK : role == 3 ? 0.85 + 0.3 * toneL : 1.0;
+      float rM = 0.019 / zz * growM;
+      float2 dvM = uv - p;
+      float2 rdM = length(p) > 1e-4 ? normalize(p) : float2(1, 0);
+      float alongM = dot(dvM, rdM), acrossM = dot(dvM, float2(-rdM.y, rdM.x));
+      float tlM = min(length(p) * 0.45, 0.35) * (1.0 - z);
+      float efM = role == 1 ? fS : role == 2 ? fH : role == 0 ? fK : 0.5 * fK;
+      bool streakM = anyF && efM > 0.02 && abs(dvM.y) < rM * 0.6 && abs(dvM.x) < rM * 14.0;
+      // How far an orb can matter: its halo is at most ~2.6 * exp(-1.4 d) (bass, flare, lift at their peaks), < 0.003
+      // past 6 radii; the hit flare's exp(-0.9 d) needs 9. It was 14: near orbs are huge, so nearly every orb passed
+      // for nearly every pixel and ran all its maths (~60 of bloom's 75% at 1440p, measured 2026-12-04).
+      float reach = efM > 0.02 && anyF ? 9.0 : 6.0;
+      if (length(dvM) > reach * rM && !streakM && (alongM > 0.0 || alongM < -tlM - rM || abs(acrossM) > rM)) continue;
       float fx = hash(float2(k2 * 1.7, cyc));                      // which part of the spectrum this orb hears
       float l = 0.0;
       [loop] for (int k3 = -1; k3 <= 1; k3++) {
@@ -666,7 +683,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       float ag = role == 1 ? agS : role == 2 ? agH : agK, amp = role == 3 ? 0.5 : 1.0;
       float ef = role == 1 ? fS : role == 2 ? fH : role == 0 ? fK : 0.5 * fK;
       bool streak = anyF && ef > 0.02 && abs(dv.y) < r * 0.6 && abs(dv.x) < r * 14.0;
-      if (d > 14.0 && !streak && (along > 0.0 || along < -tl - r || abs(across) > r)) continue;
+      if (d > (ef > 0.02 && anyF ? 9.0 : 6.0) && !streak && (along > 0.0 || along < -tl - r || abs(across) > r)) continue;
       float fade = smoothstep(1.0, 0.85, z) * smoothstep(0.0, 0.12, z);
       float3 oc = mcol ? neon[role] : neon[(int)(hash(float2(k2, cyc + 9.1)) * 4.999)];
       if (mcol) oc *= lerp(float3(1.15, 1.05, 0.9), float3(0.6, 0.75, 1.05), z);   // depth: near warm and bright, far cool and dim
