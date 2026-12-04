@@ -95,3 +95,14 @@ test('board states: hold never starts and holds its followers; go arms it; jam w
   assert.match(L.markDone(L.markDone(doing, 'codex', members), 'copilot', members), /glow \| files: TD \| done$/m, 'todo -> done, no "todo | done"');
   assert.strictEqual(L.markDone(b, 'codex', members), b, 'a parked task is not closed by a turn ending');
 });
+
+test('go arms only the current plan; a stopped turn is parked, not stuck at doing (opencode review)', () => {
+  const b = ['- codex: AFTER claude, tint on the old project | files: TD | hold', '- claude: old effect | files: TD | done',
+    '- claude: kaleido | files: TD | done', '- codex: AFTER claude, panel | files: TD | hold'].join('\n');
+  const armed = L.armHolds(b);
+  assert.match(armed, /old project \| files: TD \| hold$/m, 'a leftover above the last done line stays parked');
+  assert.match(armed, /panel \| files: TD \| todo$/m);
+  const stuck = '- codex: AFTER claude, panel | files: TD | doing\n- copilot: AFTER codex, glow | files: TD | todo';
+  assert.strictEqual(L.parkStopped(stuck, 'codex'), stuck.replace('| doing', '| hold'));
+  assert.strictEqual(L.parkStopped(stuck, 'copilot'), stuck, 'only the stopped AI');
+});

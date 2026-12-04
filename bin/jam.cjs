@@ -772,7 +772,9 @@ async function autoReview(author, from, tried = [], tests = undefined) {
   const costly = (process.env.JAM_NAMED_ONLY ?? 'copilot').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== 'off');
   let skip = [];                                                    // seats whose model's issues were mostly rejected (lib/record.cjs)
   try { skip = record.poorSeats(S.meta.models || {}); } catch {}
-  const pick = review.pickReviewer(S.meta.members, author, avail, typeof S.meta.reviewRot === 'string' ? S.meta.reviewRot : null, { family, costly, skip });
+  let level = {};
+  try { const rt = models.load(), ms = memberModels(); level = Object.fromEntries(S.meta.members.map(m => [m, models.levelOf(rt, ms[m])])); } catch {}
+  const pick = review.pickReviewer(S.meta.members, author, avail, typeof S.meta.reviewRot === 'string' ? S.meta.reviewRot : null, { family, costly, skip, level });
   if (!pick.ai) {                                                   // durable: an unreviewed batch must not look clean
     S.add({ kind: 'reviewfail', ai: 'nobody', author, range: `${from.slice(0, 7)}..${to.slice(0, 7)}`, why: 'no other AI with usage left' });
     status.log(jl(`    ${list.length} new commit(s), but no other AI with usage left to review them`)); return;
@@ -841,6 +843,7 @@ async function runLane(ai) {
           if (b1 !== b0) { try { fs.writeFileSync(boardFile(), b1 + '\n'); status.log(jl(`    ${ai}'s board line marked done`)); } catch {} }
         }
         else {
+          try { const b0 = readBoard(), b1 = live.parkStopped(b0, ai); if (b1 !== b0) { fs.writeFileSync(boardFile(), b1 + '\n'); status.log(jl(`    ${ai}'s task is parked (hold); "go" resumes it`)); } } catch {}
           const board = readBoard(), waiting = [...live.waits(board, S.meta.members)].filter(([a, deps]) => deps.includes(ai) && !live.doneOnBoard(board, S.meta.members).has(ai)).map(([a]) => a);
           if (waiting.length) status.log(jl(`    ${ai} stopped without finishing; ${waiting.join(', ')} stay${waiting.length > 1 ? '' : 's'} held (a "| done" on its board line releases ${waiting.length > 1 ? 'them' : 'it'})`));
         }

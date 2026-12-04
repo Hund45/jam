@@ -114,3 +114,10 @@ test('resetBackend: only seats with a shared background process are reset', () =
   const { resetBackend } = require('../lib/adapters.cjs');
   for (const ai of ['claude', 'codex', 'copilot', 'gemini']) assert.strictEqual(resetBackend(ai), '');
 });
+
+test('pickReviewer: the strongest model other than the author reviews; usage still comes first', () => {
+  const m = ['claude', 'opencode', 'codex'], level = { claude: 3, opencode: 2, codex: 1 };
+  assert.strictEqual(review.pickReviewer(m, 'claude', ['codex', 'opencode'], 'opencode', { level }).ai, 'opencode', 'not rotated away');
+  assert.strictEqual(review.pickReviewer(m, 'claude', ['codex'], null, { level }).ai, 'codex', 'opencode out of usage');
+  assert.strictEqual(review.pickReviewer(m, 'opencode', ['claude', 'codex'], null, { level }).ai, 'claude');
+});
