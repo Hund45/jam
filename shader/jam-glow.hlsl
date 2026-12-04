@@ -34,6 +34,21 @@ bool isAge(float3 c) { return isTag(c.g) && abs(c.b - 254.0 / 255.0) < 0.6 / 255
 bool isPresetCell(float3 c) { return isTag(c.g) && abs(c.b - 252.0 / 255.0) < 0.6 / 255.0; }   // R = full preset number
 bool isSig(float3 c) { return isTag(c.g) && c.b > 254.5 / 255.0; }   // cells 6-8: snare age, hat age, bass tone level
 bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c) || isAge(c) || isPresetCell(c) || isSig(c); }
+// How many whole steps from p0 (inside a run of jam cells) stay inside the run, up to maxN - 1. Binary search: 7
+// dependent reads instead of a 1 px walk of up to maxN. The walks (row edges, cell width) waited on one texture read
+// after another for every pixel and were ~90% of every look's GPU cost (2026-12-04, 2070 Super at 1440p/143 Hz).
+// Assumes one edge within maxN steps (jam's rows and cells are solid runs). mode: 0 data, 1 any jam cell, 2 count.
+int runLen(float2 p0, float2 step, int maxN, int mode) {
+  int lo = 0, hi = maxN;
+  [unroll] for (int i = 0; i < 7; i++) {
+    int mid = (lo + hi) >> 1;
+    float2 q = p0 + step * mid;
+    float3 c = shaderTexture.SampleLevel(samplerState, q, 0).rgb;
+    bool inside = q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 && (mode == 0 ? isData(c) : mode == 1 ? isAny(c) : isCount(c));
+    if (mid > lo) { if (inside) lo = mid; else hi = mid; }
+  }
+  return lo;
+}
 float3 hue(float x) { return saturate(abs(frac(x + float3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0); }
 float kickOf(float3 c) { return saturate((c.b * 255.0 - 240.0) / 11.0); }
 
@@ -75,17 +90,8 @@ bool bandRow(float y) {
 }
 // The line grid: x = exact top edge of jam's data row, y = line height (whole pixels; any error adds up per line).
 float2 lineGrid(float rowY, float2 px) {
-  float rTop = rowY, rBot = rowY;
-  [loop] for (int u1 = 1; u1 < 80; u1++) {
-    float y1 = rowY - u1 * px.y;
-    if (!isAny(shaderTexture.SampleLevel(samplerState, float2(0.5, y1), 0).rgb)) break;
-    rTop = y1;
-  }
-  [loop] for (int u2 = 1; u2 < 80; u2++) {
-    float y2 = rowY + u2 * px.y;
-    if (y2 >= 1.0 || !isAny(shaderTexture.SampleLevel(samplerState, float2(0.5, y2), 0).rgb)) break;
-    rBot = y2;
-  }
+  float rTop = rowY - runLen(float2(0.5, rowY), float2(0, -px.y), 80, 1) * px.y;
+  float rBot = rowY + runLen(float2(0.5, rowY), float2(0, px.y), 80, 1) * px.y;
   return float2(rTop - 0.5 * px.y, max(round((rBot - rTop) / px.y) + 1.0, 8.0) * px.y);
 }
 // Smooth version for moving letters: blends the 4 nearest pixels itself, each checked on its own (a hidden jam
@@ -185,21 +191,30 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   // marker row (jam's spacer lines while /vibe is on) = this is jam scrolled back: show the calm ambient layer instead
   // of switching off. An off row (/vibe off) = no glow.
   // Every pixel repeats this scan (a pixel shader cannot share it), so it must stay short: 9 px steps (rows are
-  // taller) over the bottom 60% only, where jam's rows are. It used 5 px steps over the whole height: with no jam row
-  // on screen that was ~576 reads per pixel, and a 2070 Super sat at 90% for an empty tab (2026-12-04).
+  // taller) over the bottom 20% only: jam's footer data row and its latest lines are there. With no jam row on
+  // screen (a plain tab, or vibe on without audio) every pixel runs the whole scan for nothing: whole height at 5 px
+  // = 576 reads and a 2070 Super at 90%; bottom 60% = 192 reads, still 26 points of 31% (2026-12-04, measured).
   float rowY = -1.0, kind = 0.0;                     // kind: 1 data, 2 ambient marker, 3 off
-  int scanN = (int)(Resolution.y * 0.6 / 9.0);
-  [loop] for (int i = 0; i < scanN; i++) {
-    float y = 1.0 - (i * 9 + 2) * px.y;
-    if (y <= 0.0) break;
-    float3 s = shaderTexture.SampleLevel(samplerState, float2(0.5, y), 0).rgb;
-    if (isData(s)) { rowY = y; kind = 1.0; break; }
-    if (isOff(s)) { rowY = y; kind = 3.0; break; }
-    if (isMarker(s)) { rowY = y; kind = 2.0; break; }
-    // every jam line printed while /vibe glows carries a preset cell in its first column (long answers have no
-    // spacer marker for screens): also ambient. Checked after the centre, so an off row still wins on its own row.
-    float3 s0 = shaderTexture.SampleLevel(samplerState, float2(2.5 * px.x, y), 0).rgb;
-    if (isPresetCell(s0)) { rowY = y; kind = 2.0; break; }
+  // Four rows per round: their 8 reads are independent, so the GPU overlaps them instead of waiting on one read
+  // after another; the checks still go bottom-up, so the result is the same. This scan was the largest shared cost
+  // of every look (2026-12-04: one read per round sat at 25-40% of a 2070 Super on its own).
+  int scanN = (int)(Resolution.y * 0.2 / 9.0);
+  [loop] for (int i = 0; i < scanN && kind == 0.0; i += 4) {
+    float3 s[4], s0[4];
+    [unroll] for (int j = 0; j < 4; j++) {
+      float yj = 1.0 - ((i + j) * 9 + 2) * px.y;
+      s[j] = shaderTexture.SampleLevel(samplerState, float2(0.5, yj), 0).rgb;
+      // every jam line printed while /vibe glows carries a preset cell in its first column (long answers have no
+      // spacer marker for screens): also ambient. Checked after the centre, so an off row still wins on its own row.
+      s0[j] = shaderTexture.SampleLevel(samplerState, float2(2.5 * px.x, yj), 0).rgb;
+    }
+    [unroll] for (int k = 0; k < 4; k++) {
+      float y = 1.0 - ((i + k) * 9 + 2) * px.y;
+      if (kind != 0.0 || y <= 0.0 || i + k >= scanN) break;
+      if (isData(s[k])) { rowY = y; kind = 1.0; }
+      else if (isOff(s[k])) { rowY = y; kind = 3.0; }
+      else if (isMarker(s[k]) || isPresetCell(s0[k])) { rowY = y; kind = 2.0; }
+    }
   }
   if (kind == 0.0) return col;
   rowY = (floor(rowY / px.y) + 0.5) * px.y;          // a pixel centre: on the edge, colours blend and checks miss
@@ -209,9 +224,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     // the terminal blends it with the row below - still "data", but the cell width read there came out wrong and
     // the glow stopped reacting (one more prompt line moved the row and it worked again). Walk to the row's top
     // and bottom (1 px steps, centre column) and use the middle.
-    float top = rowY, bot = rowY;
-    [loop] for (int u = 1; u < 48; u++) { float yy = rowY - u * px.y; if (yy <= 0.0 || !isData(shaderTexture.SampleLevel(samplerState, float2(0.5, yy), 0).rgb)) break; top = yy; }
-    [loop] for (int d = 1; d < 8; d++)  { float yy = rowY + d * px.y; if (yy >= 1.0 || !isData(shaderTexture.SampleLevel(samplerState, float2(0.5, yy), 0).rgb)) break; bot = yy; }
+    float top = rowY - runLen(float2(0.5, rowY), float2(0, -px.y), 48, 0) * px.y;
+    float bot = rowY + runLen(float2(0.5, rowY), float2(0, px.y), 8, 0) * px.y;
     rowY = (floor(0.5 * (top + bot) / px.y) + 0.5) * px.y;
   }
   if (isAny(col.rgb)) col.rgb = bgc;                 // jam's data and marker cells are never shown as such (the data row was visible)
@@ -256,9 +270,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   // Full preset number (16+): jam's data row carries it in its 4th cell, marker rows in their first cell.
   float cw0 = 0.0;
   if (kind == 1.0) {
-    [loop] for (int q9 = 1; q9 < 64; q9++) {
-      if (!isCount(shaderTexture.SampleLevel(samplerState, float2((q9 + 0.5) * px.x, rowY), 0).rgb)) { cw0 = q9; break; }
-    }
+    int run = runLen(float2(0.5 * px.x, rowY), float2(px.x, 0), 64, 2);   // the count cell spans [0, cw0) px
+    cw0 = run < 63 ? run + 1.0 : 0.0;
   }
   float3 pcell = shaderTexture.SampleLevel(samplerState, float2((kind == 1.0 ? cw0 * 3.5 : 0.5) * px.x, rowY), 0).rgb;
   if ((kind != 1.0 || cw0 > 0.0) && isPresetCell(pcell)) preset = round(pcell.r * 255.0);
@@ -274,17 +287,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   if (trip || preset == 16.0 || preset == 17.0 || preset == 18.0 || preset == 20.0) {
     float cwT = (cw0 > 0.0 ? cw0 : 9.0 * max(Scale, 1.0)) * px.x;
     // the data row's top edge and height = the line grid
-    float rTop = rowY, rBot = rowY;
-    [loop] for (int u1 = 1; u1 < 80; u1++) {
-      float y1 = rowY - u1 * px.y;
-      if (!isAny(shaderTexture.SampleLevel(samplerState, float2(0.5, y1), 0).rgb)) break;
-      rTop = y1;
-    }
-    [loop] for (int u2 = 1; u2 < 80; u2++) {
-      float y2 = rowY + u2 * px.y;
-      if (y2 >= 1.0 || !isAny(shaderTexture.SampleLevel(samplerState, float2(0.5, y2), 0).rgb)) break;
-      rBot = y2;
-    }
+    float rTop = rowY - runLen(float2(0.5, rowY), float2(0, -px.y), 80, 1) * px.y;
+    float rBot = rowY + runLen(float2(0.5, rowY), float2(0, px.y), 80, 1) * px.y;
     float rowH = max(round((rBot - rTop) / px.y) + 1.0, 8.0) * px.y;   // whole pixels: any error adds up line by line
     float top = rTop - 0.5 * px.y;                                  // exact upper edge of the data row
     float fixN = 1.0;                                               // lines above the data row that stay still
@@ -522,10 +526,7 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   if (preset == 3.0) {
     float3 cc = shaderTexture.SampleLevel(samplerState, float2(0.5 * px.x, rowY), 0).rgb;
     float hit = isCount(cc) ? round(cc.r * 255.0) : 0.0;
-    float cw = 0.0;
-    [loop] for (int q0 = 1; q0 < 64; q0++) {
-      if (!isCount(shaderTexture.SampleLevel(samplerState, float2((q0 + 0.5) * px.x, rowY), 0).rgb)) { cw = q0; break; }
-    }
+    float cw = cw0;                                                 // cell width, found once above
     float3 a1 = shaderTexture.SampleLevel(samplerState, float2((cw * 1.5) * px.x, rowY), 0).rgb;
     float3 a2 = shaderTexture.SampleLevel(samplerState, float2((cw * 2.5) * px.x, rowY), 0).rgb;
     bool ages = cw > 0.0 && isAge(a1);

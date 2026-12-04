@@ -21,7 +21,12 @@ const { rgb, dim, bold, md, Status } = ui;
 const { startAudio, DEFAULT_DEVICE } = require('../lib/audio.cjs');
 
 const args = process.argv.slice(2);
-if (args.includes('--reload-glow')) { for (const l of require('../lib/glow.cjs').reloadGlow()) console.log('  ' + l); process.exit(0); }
+if (args.includes('--reload-glow')) {   // the remembered look: after /vibe off the live copy has none (opencode review)
+  const g = require('../lib/glow.cjs'), p = prefs.get(), id = g.PRESETS.indexOf(p.vibePreset);
+  const lab = { plasmalab: p.vibeLab, alienlab: p.vibeAlienLab, bloomlab: p.vibeBloomLab }[p.vibePreset];
+  for (const l of g.reloadGlow(id >= 0 ? id : undefined, lab || undefined)) console.log('  ' + l);
+  process.exit(0);
+}
 if (args.includes('--doctor') || args[0] === 'doctor') { require('../lib/doctor.cjs').doctor().then(c => process.exit(c)); return; }
 if (args.includes('--setup-glow')) { for (const l of require('../lib/glow.cjs').setupGlow({ allTabs: args.includes('--all-tabs'), startDir: valueOf('--start-dir') ? path.resolve(valueOf('--start-dir')) : '' })) console.log('  ' + l); process.exit(0); }
 if (args.includes('--remove-glow')) { for (const l of require('../lib/glow.cjs').removeGlow()) console.log('  ' + l); process.exit(0); }
@@ -50,7 +55,7 @@ const history = [];
 let audioStop = null;
 let audioDevice = prefs.get().vibeDevice || DEFAULT_DEVICE;   // /vibe device <name> is remembered
 const deviceLabel = d => d === 'loopback' ? 'speakers' : d;
-const PRESETS = [null, null, 'bloom', 'ripple', null, 'matrix', null, null, 'warp', null, 'shrooms', 'grid', 'dmt', 'acid', 'cubes', 'ayahuasca', 'wave', 'bounce', 'jelly', 'mescaline', 'glitch', 'eq', 'neon', 'ring', 'alien', 'plasma', 'plasmalab', 'alienlab', 'bloomlab'];   // glow looks; index = shader preset id (null = removed look, ids stay stable)
+const { PRESETS, editDistance } = require('../lib/glow.cjs');   // glow looks; index = shader preset id
 status.preset = PRESETS.indexOf(prefs.get().vibePreset); if (status.preset < 0) status.preset = 2;   // unknown/removed look: bloom
 // Lab looks: experiments on a reference look, picked with /vibe <lab> 1-3 (LAB_VARIANT in the live shader).
 const LABS = { plasmalab: { pref: 'vibeLab', names: ['', 'gas colours', 'per-tentacle tint', 'heat'] }, alienlab: { pref: 'vibeAlienLab', names: ['', 'wet gloss', 'light through the skin', 'gloss + light through the skin', '3 + soft self-shadows', '4 + wet clearcoat reflections'] }, bloomlab: { pref: 'vibeBloomLab', names: ['', 'glass orbs', 'pearl', 'hit flare', 'colours by part', 'glass + flare + colours'] } };
@@ -291,7 +296,8 @@ In the conversation:
 const GO = /^((ok(ay)?|alright|yes|yep|nice|good|cool|great)[\s,!.]*)*(let'?s\s+)?(go|build( it)?|do it|ship it|start)\b/i;
 // A short message that ends in "go" counts too ("…you guys figure it out go"), unless it is a question. No punctuation
 // needed (2026-12-01, the user: "mostly just go, AI should infer the meaning"); in a jam, a trailing go means go.
-const GO_END = /\bgo[!.\s]*$/i;
+// "…before i give the go" is about a go, not one (2026-12-04): no article or "give/say" right before it.
+const GO_END = /(?<!\b(?:the|a|my|your|give|say|said)\s+["']?)\bgo[!.\s"']*$/i;
 // A question is never a go, wherever the go is ("go?", "should we go?"; Codex review: GO ran before the check).
 const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && (GO.test(t) || GO_END.test(t)); };
 
@@ -725,7 +731,9 @@ function finalCheck() {
   const r = goRound, lead = S.meta.lead;
   if (!r || !r.multi || r.checked || work?.stopped || !lead || !S.meta.members.includes(lead)) return;
   if (S.meta.members.some(m => lane(m).busy || lane(m).pending.length > 0)) return;
-  if (live.waits(readBoard(), S.meta.members).size) return;      // tasks still waiting on someone
+  const board = readBoard();
+  if (live.waits(board, S.meta.members).size) return;            // tasks still waiting on someone
+  if (/\|\s*hold\s*$/im.test(board)) return;                      // parked tasks are not finished (2026-12-04: a board of holds triggered the check)
   r.checked = true;
   const ev = S.add({ kind: 'check', ai: lead });
   status.log(jl(`    every task on the board is done; ${lead} checks the whole`));
@@ -1075,6 +1083,10 @@ async function handle(line) {
           if (audioStop) { status.setVibeEnabled(true); return true; }   // already on: restart the tick (ripple runs at 60 Hz)
           args = args.slice(first.length).trim(); first = /^\S+/.exec(args)?.[0]?.toLowerCase() || ''; mode = 'on';
         }
+        // "/vibe allienlab 1" (a typo) became the audio device, so no audio came in and the glow stayed dark while the
+        // shader kept scanning for it (2026-12-04): a word within 2 letters of a look is a typo, not a device.
+        const near = !mode && first && !['on', 'off', 'device'].includes(first) && PRESETS.find(p => p && editDistance(p, first) <= 2);
+        if (near) { status.log(dim(`  no look called "${first}"; did you mean /vibe ${near}?`)); return true; }
         const selectingDevice = first === 'device';
         if (first === 'on' || first === 'off') { mode = first; args = args.slice(first.length).trim(); }
         else if (selectingDevice) args = args.slice(first.length).trim();
