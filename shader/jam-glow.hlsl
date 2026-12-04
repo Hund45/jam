@@ -206,7 +206,9 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   // Four rows per round: their 8 reads are independent, so the GPU overlaps them instead of waiting on one read
   // after another; the checks still go bottom-up, so the result is the same. This scan was the largest shared cost
   // of every look (2026-12-04: one read per round sat at 25-40% of a 2070 Super on its own).
-  int scanN = (int)(Resolution.y * 0.2 / 9.0);
+  // A fixed 360 px from the bottom, not a share of the height: jam's row sits a fixed number of lines up (~200 px),
+  // so 20% of a half-height window missed it and the row showed as a bar (2026-12-04).
+  int scanN = (int)(min(Resolution.y, 360.0) / 9.0);
   [loop] for (int i = 0; i < scanN && kind == 0.0; i += 4) {
     float3 s[4], s0[4];
     [unroll] for (int j = 0; j < 4; j++) {
@@ -224,7 +226,8 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
       else if (isMarker(s[k]) || isPresetCell(s0[k])) { rowY = y; kind = 2.0; }
     }
   }
-  if (kind == 0.0) return col;
+  // No live row on screen (scrolled back, or a resize left old copies of it in the scrollback): still hide jam cells.
+  if (kind == 0.0) { if (isAny(col.rgb)) col.rgb = bgc; return col; }
   rowY = (floor(rowY / px.y) + 0.5) * px.y;          // a pixel centre: on the edge, colours blend and checks miss
   if (kind == 1.0) {
     // Read the data row at its vertical middle. The scan above steps 5 px from the window's bottom edge, so where it
