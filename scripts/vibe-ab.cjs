@@ -7,7 +7,7 @@
 const { execFileSync } = require('child_process');
 const path = require('path');
 const glow = require('../lib/glow.cjs');
-const { wtShare, PRESETS } = require('./vibe-bench.cjs');
+const { wtShare, settle, PRESETS } = require('./vibe-bench.cjs');
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
@@ -29,7 +29,7 @@ const before = { preset: glow.livePreset(), variant: glow.liveVariant() };
 const got = { [rev]: [], work: [] };
 try {
   for (let r = 0; r < rounds; r++) for (const k of Object.keys(sides)) {
-    glow.loadLive(sides[k]); sleep(2500);
+    glow.loadLive(sides[k]); sleep(1500); settle();
     got[k].push(wtShare(secs));
   }
 } finally { glow.reloadGlow(before.preset ?? undefined, before.variant ?? undefined); }
