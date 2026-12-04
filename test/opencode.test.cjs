@@ -24,7 +24,7 @@ test('parse: last text is the answer, earlier text and tools are steps, tokens a
   for (const e of ev) acts.push(...parse('opencode', e, st, CWD));
   assert.strictEqual(st.text, 'pong');
   assert.strictEqual(st.sessionId, 'ses_1');
-  assert.deepStrictEqual(st.usage, { in: 5466 + 4096, cached: 4096, out: 70 + 195 });
+  assert.deepStrictEqual(st.usage, { in: 5466 + 4096, cached: 4096, out: 70 + 195, ctx: 9562 });
   assert.deepStrictEqual(acts.map(a => a.say || a.act), ['Writing the note now.', `write  ${path.join('notes', 'note.txt')}`]);
   const err = {};
   parse('opencode', { type: 'error', error: { name: 'ProviderError', data: { message: 'free model is rate limited' } } }, err, CWD);

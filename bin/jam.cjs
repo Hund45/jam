@@ -62,7 +62,7 @@ const LABS = { plasmalab: { pref: 'vibeLab', names: ['', 'gas colours', 'per-ten
 const vibeEco = () => prefs.get().vibeClock !== 'smooth';   // eco (default): looks animate from jam's clock (~60 Hz redraws)
 status.eco = vibeEco();
 const labVariant = () => { const L = LABS[PRESETS[status.preset]]; return L ? prefs.get()[L.pref] || 1 : 1; };
-ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'bloomlab 1', 'bloomlab 2', 'bloomlab 3', 'bloomlab 4', 'bloomlab 5', 'next', 'eco', 'smooth', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/record': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
+ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'bloomlab 1', 'bloomlab 2', 'bloomlab 3', 'bloomlab 4', 'bloomlab 5', 'next', 'eco', 'smooth', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/fresh': Object.keys(AIS), '/record': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
 let S; // Session
 const handoff = require('../lib/handoff.cjs');
 const HANDOFF = handoff.handoffFile();     // a shared NOW.md with a Handoff log, if this machine keeps one
@@ -185,7 +185,7 @@ function addTokens(ai, u) {
   if (!u) return;
   const t = ((S.meta.tokens ||= {})[ai] ||= { in: 0, cached: 0, out: 0, turns: 0 });
   t.in += u.in; t.cached += u.cached; t.out += u.out; t.turns += 1;
-  t.recent = [...(t.recent || []), { in: u.in, cached: u.cached }].slice(-8);   // per turn, for the reset threshold
+  t.recent = [...(t.recent || []), { in: u.in, cached: u.cached, ...(u.ctx ? { ctx: u.ctx } : {}) }].slice(-8);   // per turn, for the reset threshold
   lastUsage[ai] = u;
   S.saveMeta();
 }
@@ -201,7 +201,8 @@ function addTokens(ai, u) {
 function maybeFresh(ai, u) {
   const f = freshReason(ai, u);
   if (!f) return;
-  S.provider(ai).sessionId = null;
+  const p = S.provider(ai); if (p.lastState) p.handoff = p.lastState;
+  p.sessionId = null; delete p.offered; delete p.ctx; delete p.prevCtx;
   status.log(jl(`    ${ai} read ${fmtK(f.fresh)} new (${fmtK(f.total)} total) tokens that turn; its next turn starts a fresh session with the brief, board + recent messages`));
   recordAgreed(ai);
 }
@@ -286,7 +287,7 @@ In the conversation:
   /decide <text>          record a decision (goes into brief.md, every AI sees it)
   /propose                lead AI suggests decisions; you pick which to accept
   /log                    live feed of every command, tool call and result in a pane on the right (again: close)
-  /brief                  show the brief · /tokens token use per AI · /record how real each model's issues were · /help · /quit
+  /brief                  show the brief · /fresh <ai> start a seat fresh · /tokens token use per AI · /record how real each model's issues were · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to what your speakers play · /vibe device <input> picks an input (remembered; "speakers" resets)
   /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring|alien|plasma|plasmalab [1-3]|alienlab [1-5]|bloomlab [1-5]   pick the glow's look · /vibe next cycles (saved)
@@ -324,7 +325,16 @@ function roundBuilder() {
   const u = [...S.events].reverse().find(e => e.kind === 'user');
   return live.builderFor(u && u.to, S.meta.lead, S.meta.members);
 }
-function framing(ai, mode) {
+// The jam rules (the same every turn) and this round's mode lines (go / discuss / blind: change per turn). A resumed
+// session gets the rules in full only when needed (live.needFullRules); otherwise one short line refers to them.
+// 2026-12-04: the full rules were 1.0k of jam's 1.9k tokens per turn, and every copy stays in the seat's context.
+function framing(ai, mode, short = false) {
+  return (short ? `[jam] You are ${meta(ai).name} in the jam; the jam rules from your earlier jam messages still apply (lead: ${S.meta.lead}).` : framingRules(ai, mode)) + framingMode(ai, mode) + '\n';
+}
+function framingMode(ai, mode) {
+  return `${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' + live.oneBuilderLine(ai, roundBuilder()) + ' Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' + (S.meta.members.length > 1 ? ' Add what the others are likely to miss (a disagreement, a correction, a risk, a fact); if you would only agree with or repeat the conversation, reply with just: pass. If you are not the lead, keep it to three short lines unless the user asks you for more.' : '') : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}`;
+}
+function framingRules(ai, mode) {
   const others = S.meta.members.filter(m => m !== ai).map(m => meta(m).name).join(', ') || 'nobody else yet';
   return `[jam] You are ${meta(ai).name} in a jam: one shared terminal conversation between the user and several AIs (also in: ${others}).
 You have your full normal tools, MCP servers and instructions, exactly as in your own CLI, and nothing asks for approval. Working folder: ${S.meta.cwd}. Do whatever the task needs; just never wipe drives, system folders or the whole user folder.
@@ -332,7 +342,7 @@ Follow your usual instructions (AGENTS.md/CLAUDE.md), but keep any start-of-conv
 Think for yourself: disagree with the user or the other AIs when you have reasons, and do not just echo them. Be concise; your reply is shown in a terminal next to the others'.
 If you need the user to do something (approve a login, open a link, enter a code, click delete), say exactly what and end your turn: never wait for the user inside a turn, and don't leave background commands running when you finish. The user tells you when it's done.
 While you work with tools, keep the user posted like in your own CLI: before each step write one short plain line of text, e.g. "Checking whether the repo is in sync." or "Found it: the label ignores members; fixing that next." The user sees these live; the final reply still sums it up.
-Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${ai === S.meta.lead ? handoff.handoffLine(HANDOFF) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' + live.oneBuilderLine(ai, roundBuilder()) + ' Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' + (S.meta.members.length > 1 ? ' Add what the others are likely to miss (a disagreement, a correction, a risk, a fact); if you would only agree with or repeat the conversation, reply with just: pass. If you are not the lead, keep it to three short lines unless the user asks you for more.' : '') : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}\n`;
+Use shell commands for files, folders and programs (e.g. explorer.exe <folder> to open one); no computer use or screen control unless the user asks for it: screenshots cost a lot of tokens.${S.meta.members.length > 1 ? live.leadOnlyLine(ai, S.meta.lead) : ''}${ai === S.meta.lead ? handoff.handoffLine(HANDOFF) : ''}${teamLines(ai)}${S.meta.members.length > 1 && mode !== 'blind' ? live.framingLine(live.liveFile(S.dir)) : ''}`;
 }
 
 function fmt(e) {
@@ -368,11 +378,53 @@ function usageBlock(ai, mode) {
 function packetFor(ai, mode) {
   const p = S.provider(ai);
   const rel = S.events.filter(e => e.seq > p.lastSeq && !(e.kind === 'reply' && e.ai === ai) && fmt(e));
+  // Rules and board only when they changed for this seat (keys committed in sentPacket once the turn went through).
+  const rulesKey = live.hashText(framingRules(ai, mode)), board = boardBlock(), boardKey = live.hashText(board);
+  const full = live.needFullRules({ sessionId: p.sessionId, key: rulesKey, sentKey: p.rulesKey, sinceFull: p.sinceFull, ctx: p.ctx, prevCtx: p.prevCtx });
+  const boardPart = full || boardKey !== p.boardKey ? board : `--- board: unchanged since your last turn (${boardFile()}) ---\n`;
+  p.pending = { rulesKey, boardKey, full, handoff: !p.sessionId && !!p.handoff };
   if (!p.sessionId) {
     const recent = S.events.filter(e => fmt(e)).slice(-15);          // fresh session: brief + the last 15 messages
-    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n${boardBlock()}${usageBlock(ai, mode)}${issueBlock(ai)}--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
+    const state = p.handoff ? `--- your own state before this fresh session (your earlier session ended to save tokens) ---\n${p.handoff}\n` : '';
+    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n${board}${state}${usageBlock(ai, mode)}${issueBlock(ai)}--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
   }
-  return `${framing(ai, mode)}\n${boardBlock()}${usageBlock(ai, mode)}${issueBlock(ai)}--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
+  return `${framing(ai, mode, !full)}\n${boardPart}${usageBlock(ai, mode)}${issueBlock(ai)}--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
+}
+// A turn went through: remember what this seat has seen (rules, board), its context size, and its working state.
+function sentPacket(ai, r) {
+  const p = S.provider(ai), q = p.pending, u = r.usage || {};
+  if (q) { p.rulesKey = q.rulesKey; p.boardKey = q.boardKey; p.sinceFull = q.full ? 0 : (p.sinceFull || 0) + 1; if (q.handoff) delete p.handoff; delete p.pending; }
+  if (u.ctx) { p.prevCtx = p.ctx || 0; p.ctx = u.ctx; }
+  p.lastEnd = Date.now();
+  p.lastState = live.stateLine({ files: r.written || [], text: r.text }).text;
+}
+// Start a seat fresh: its next turn gets the brief, board, recent messages and its own state line.
+function startFresh(ai, why) {
+  const p = S.provider(ai);
+  if (p.lastState) p.handoff = p.lastState;
+  p.sessionId = null; delete p.offered; delete p.ctx; delete p.prevCtx;
+  status.log(jl(`    ${ai}: ${why}; its next turn starts a fresh session with the brief, board, recent messages + its state`));
+  recordAgreed(ai);
+  S.saveMeta();
+}
+// End of a turn: suggest /fresh when one model call of this seat reads CTX_OFFER+ and nothing of it is open.
+function considerFresh(ai) {
+  const p = S.provider(ai);
+  if (!p.sessionId || !live.offerFresh(p.ctx, p.offered)) return;
+  const block = live.freshBlocker({ board: readBoard(), members: S.meta.members, ai, openIssues: Object.values(openFor(ai)).reduce((a, b) => a + b, 0), goRound: !!goRound });
+  if (block) return;                                            // asked again at a later turn end
+  p.offered = p.ctx; S.saveMeta();
+  const st = p.lastState || '';
+  status.log(jl(`    ${ai} reads ${fmtK(p.ctx)} context per model call (every tool call re-reads it). /fresh ${ai} starts it fresh with the brief, board, recent messages + its state:`));
+  status.log(dim(`      ${st.slice(0, 220) || '(no state line)'}`) + (st.startsWith('INCOMPLETE') ? jl('  · looks unfinished: better after its next turn') : ''));
+}
+// Before a turn: a seat idle longer than its prompt cache lives re-reads its whole context at full price; start it
+// fresh instead when nothing of it is open.
+function idleCheck(ai) {
+  const p = S.provider(ai);
+  if (!p.sessionId || !live.idleFresh(ai, p.lastEnd, p.ctx)) return;
+  if (live.freshBlocker({ board: readBoard(), members: S.meta.members, ai, openIssues: Object.values(openFor(ai)).reduce((a, b) => a + b, 0), goRound: !!goRound })) return;
+  startFresh(ai, `idle ${Math.round((Date.now() - p.lastEnd) / 60000)} min with ${fmtK(p.ctx)} context, its prompt cache has expired`);
 }
 
 // Spacer lines carry an invisible marker for the glow shader while /vibe glows: scrolled back, the shader still
@@ -520,6 +572,7 @@ async function runJob(j, { hold = false, handles }) {
   note(r.ok ? 'done' : r.cancelled ? 'stopped' : 'failed', r.ok ? gist || 'answered' : r.error || '', [...written]);
   status.set(j.ai, r.ok ? (hold ? 'held' : 'done') : r.cancelled ? 'stopped' : 'failed');
   if (!r.ok && turnSays[j.ai]?.length) { status.log(jl(`  ${j.ai} got this far:`) + '\n' + sayBlock(j.ai, turnSays[j.ai])); delete turnSays[j.ai]; }   // no answer: still show its steps
+  r.written = [...written];                                        // files it wrote this turn (its state line)
   if (!hold && r.ok && j.onDone) j.onDone(r);
   if (!r.ok && !r.cancelled) {
     if (r.limited) {
@@ -808,6 +861,7 @@ async function runLane(ai) {
     while (l.pending.length && !w.stopped) {
       const batch = l.pending.splice(0), last = batch[batch.length - 1];
       const mode = (batch.find(b => b.mode.startsWith('go')) || last).mode;
+      idleCheck(ai);                                                 // cache expired while idle: fresh is cheaper
       if (!S.provider(ai).sessionId && agreeing) {                   // fresh session: let the agreed points land first
         status.log(jl(`    ${ai} waits for the agreed points to reach the board`));
         await agreeing;
@@ -822,6 +876,7 @@ async function runLane(ai) {
         images: batch.flatMap(b => b.images.map(p => p.file)),
         onDone: r => {
           Object.assign(S.provider(ai), { sessionId: r.sessionId, lastSeq: last.ev.seq });
+          sentPacket(ai, r);
           maybeFresh(ai, r.sessionUsage || r.usage);
           S.saveMeta();
           // "pass": nothing new to add. Shown, not stored: later prompts stay free of agreement (and so does /log).
@@ -860,6 +915,7 @@ async function runLane(ai) {
         }
       }
       if (!goTurn) boardHandover(ai, live.finishedTurn(turn));
+      if (turn && turn.ok) considerFresh(ai);
       if (goRound) setImmediate(resumeWaiting);   // after EVERY turn: a held AI that answered a plain message meanwhile still gets its task
     }
   } finally {
@@ -1029,7 +1085,7 @@ async function propose() {
     'From this jam so far, propose up to 5 short decision statements worth recording: only things that were actually agreed or decided, not new ideas. Output ONLY lines that start with "- ".');
   const [res] = await runMany([{ ai: lead, prompt, sessionId: S.provider(lead).sessionId }]);
   if (!res.r.ok) return;
-  Object.assign(S.provider(lead), { sessionId: res.r.sessionId, lastSeq: ev.seq }); maybeFresh(lead, res.r.sessionUsage || res.r.usage); S.saveMeta();
+  Object.assign(S.provider(lead), { sessionId: res.r.sessionId, lastSeq: ev.seq }); sentPacket(lead, res.r); maybeFresh(lead, res.r.sessionUsage || res.r.usage); S.saveMeta();
   const items = res.r.text.split('\n').map(l => l.trim()).filter(l => l.startsWith('- ')).map(l => l.slice(2).trim()).slice(0, 5);
   if (!items.length) { console.log(dim('  no proposals.')); return; }
   console.log('');
@@ -1154,11 +1210,22 @@ async function handle(line) {
       case '/lead': if (known(arg)) { if (!S.meta.members.includes(arg)) setMembers([...S.meta.members, arg], `${arg} joined`); S.meta.lead = arg; S.meta.leadByUser = true; S.saveMeta(); console.log(dim(`  lead: ${arg}`)); leadWarning(); } return true;
       case '/deep': if (!arg) console.log(dim('  /deep <question>')); else await deep(arg); return true;
       case '/debate': await debate(arg); return true;
+      case '/fresh': {                                             // start seats fresh (suggested when their context grows)
+        const want = arg ? arg.split(/[s,]+/).filter(Boolean) : S.meta.members.filter(a => S.provider(a).offered);
+        if (!want.length) { console.log(dim('  /fresh <ai>: its next turn starts a fresh session (brief, board, recent messages + its state). Nothing suggested right now.')); return true; }
+        for (const a of want) {
+          if (!known(a)) continue;
+          if (lanes[a]?.busy) { console.log(dim(`  ${a} is working; /fresh ${a} again after its turn.`)); continue; }
+          if (!S.provider(a).sessionId) { console.log(dim(`  ${a} already starts fresh next turn.`)); continue; }
+          startFresh(a, 'fresh session asked for');
+        }
+        return true;
+      }
       case '/tokens': {
         const ts = S.meta.tokens || {};
         if (!Object.keys(ts).length) { console.log(dim('  no tokens used yet in this jam.')); return true; }
         for (const [ai, t] of Object.entries(ts)) if (AIS[ai])
-          console.log(`  ${tag(ai).padEnd(8)} ${bold(fmtK(real(t)))} ${dim(`· ${fmtK(Math.max(0, t.in - t.cached))} new in · ${fmtK(t.out)} out · ${t.turns} turns · plus ${fmtK(t.cached)} cached re-reads (cheap)`)}`
+          console.log(`  ${tag(ai).padEnd(8)} ${bold(fmtK(real(t)))} ${dim(`· ${fmtK(Math.max(0, t.in - t.cached))} new in · ${fmtK(t.out)} out · ${t.turns} turns · plus ${fmtK(t.cached)} cached re-reads (cheap)${S.provider(ai).ctx ? ` · ${fmtK(S.provider(ai).ctx)} context per call now` : ''}`)}`
             + (t.recent?.length ? dim(`\n           last turns, new/total in: ${t.recent.map(x => `${fmtK(Math.max(0, x.in - x.cached))}/${fmtK(x.in)}`).join('  ')}`) : ''));
         console.log(dim('  counted: new input + output. Cached = the same context re-read on every tool call.'));
         const ps = Object.entries(S.meta.passes || {}).filter(([, n]) => n);
