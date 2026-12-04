@@ -34,7 +34,8 @@ function settle(maxSecs = 20) {
     const l = r.slice(-3);
     // a steady triple counts only above the no-shader band (1-4%) or after 12 s: a terminal that has not loaded the
     // shader yet sits flat at ~3% and passed as settled (opencode)
-    if (l.length === 3 && Math.max(...l) - Math.min(...l) <= 5 && (Math.min(...l) > 6 || i >= 11)) return true;
+    // and only once some reading rose above it: no time fallback, which settled on a long 3% plateau (opencode)
+    if (l.length === 3 && Math.max(...l) - Math.min(...l) <= 5 && Math.max(...r) > 6) return true;
   }
   return false;
 }
@@ -43,13 +44,13 @@ const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
 
 if (require.main === module) main();
 function main() {
-const before = { preset: glow.livePreset(), variant: glow.liveVariant() };
+const before = { preset: glow.livePreset(), variant: glow.liveVariant(), eco: glow.liveEco() };
 const results = {};
 try {
   for (const name of names) {
     const id = PRESETS.indexOf(name);
     if (id < 0) { console.log(`${name}: unknown look`); continue; }
-    glow.reloadGlow(id, before.variant ?? undefined);
+    glow.reloadGlow(id, before.variant ?? undefined, before.eco);
     sleep(1500);                                                       // Terminal picks up the new copy
     const ok = settle();
     const pct = wtShare(secs);
@@ -57,7 +58,7 @@ try {
     console.log(`${name.padEnd(10)} ${pct.toFixed(1).padStart(5)} %  ${results[name].ms.toFixed(2)} ms/frame${ok ? '' : '  (never settled)'}`);
   }
 } finally {
-  glow.reloadGlow(before.preset ?? undefined, before.variant ?? undefined);
+  glow.reloadGlow(before.preset ?? undefined, before.variant ?? undefined, before.eco);
 }
 if (out) fs.writeFileSync(path.resolve(out), JSON.stringify({ hz, secs, when: new Date().toISOString().slice(0, 10), results }, null, 2) + '\n');
 }

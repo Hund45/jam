@@ -16,6 +16,13 @@ cbuffer PixelShaderSettings {
   float2 Resolution;
   float4 Background;
 };
+#ifdef JAM_CLOCK
+// /vibe eco: the looks animate from jam's clock (3 cells in its data row) instead of the terminal's Time. A shader
+// that reads Time makes Windows Terminal redraw at the monitor rate (143 Hz); without it the terminal redraws only
+// when jam updates its row (~60 Hz). Full screen 2560x1440 on a 2070 Super: bloom 51% -> 20% (2026-12-04).
+static float gTime = 0.0;
+#define Time gTime
+#endif
 
 #define TOL      (2.5 / 255.0)
 #define STRENGTH 0.40            // overall glow: calm by default
@@ -33,7 +40,8 @@ bool isCount(float3 c) { return isTag(c.g) && abs(c.b - 253.0 / 255.0) < 0.6 / 2
 bool isAge(float3 c) { return isTag(c.g) && abs(c.b - 254.0 / 255.0) < 0.6 / 255.0; }     // next cells: kick ages
 bool isPresetCell(float3 c) { return isTag(c.g) && abs(c.b - 252.0 / 255.0) < 0.6 / 255.0; }   // R = full preset number
 bool isSig(float3 c) { return isTag(c.g) && c.b > 254.5 / 255.0; }   // cells 6-8: snare age, hat age, bass tone level
-bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c) || isAge(c) || isPresetCell(c) || isSig(c); }
+bool isClock(float3 c) { return isTag(c.g) && abs(c.b - 239.0 / 255.0) < 0.6 / 255.0; }   // cells 9-11: jam's clock, R = byte 0..2
+bool isAny(float3 c) { return isData(c) || isMarker(c) || isOff(c) || isCount(c) || isAge(c) || isPresetCell(c) || isSig(c) || isClock(c); }
 // How many whole steps from p0 (inside a run of jam cells) stay inside the run, up to maxN - 1. Binary search: 7
 // dependent reads instead of a 1 px walk of up to maxN. The walks (row edges, cell width) waited on one texture read
 // after another for every pixel and were ~90% of every look's GPU cost (2026-12-04, 2070 Super at 1440p/143 Hz).
@@ -228,6 +236,21 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float bot = rowY + runLen(float2(0.5, rowY), float2(0, px.y), 8, 0) * px.y;
     rowY = (floor(0.5 * (top + bot) / px.y) + 0.5) * px.y;
   }
+  // Cell width: the data row's first cell (kick counter) spans [0, cw0) px. Needed for the clock before any animation.
+  float cw0 = 0.0;
+  if (kind == 1.0) {
+    int run = runLen(float2(0.5 * px.x, rowY), float2(px.x, 0), 64, 2);
+    cw0 = run < 63 ? run + 1.0 : 0.0;
+  }
+#ifdef JAM_CLOCK
+  if (kind == 1.0 && cw0 > 0.0) {                    // 24-bit count of 4 ms steps since jam started (wraps after ~18 h)
+    float3 c0 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 9.5 * px.x, rowY), 0).rgb;
+    float3 c1 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 10.5 * px.x, rowY), 0).rgb;
+    float3 c2 = shaderTexture.SampleLevel(samplerState, float2(cw0 * 11.5 * px.x, rowY), 0).rgb;
+    if (isClock(c0) && isClock(c1) && isClock(c2))
+      gTime = (round(c0.r * 255.0) + round(c1.r * 255.0) * 256.0 + round(c2.r * 255.0) * 65536.0) * 0.004;
+  }
+#endif
   if (isAny(col.rgb)) col.rgb = bgc;                 // jam's data and marker cells are never shown as such (the data row was visible)
   if (kind == 3.0) return col;
   // jam's prompt box (the band-grey rows you type in) is a clean zone in every preset: no glow, no tint, nothing
@@ -268,11 +291,6 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
   float aspect = Resolution.x / Resolution.y;
 
   // Full preset number (16+): jam's data row carries it in its 4th cell, marker rows in their first cell.
-  float cw0 = 0.0;
-  if (kind == 1.0) {
-    int run = runLen(float2(0.5 * px.x, rowY), float2(px.x, 0), 64, 2);   // the count cell spans [0, cw0) px
-    cw0 = run < 63 ? run + 1.0 : 0.0;
-  }
   float3 pcell = shaderTexture.SampleLevel(samplerState, float2((kind == 1.0 ? cw0 * 3.5 : 0.5) * px.x, rowY), 0).rgb;
   if ((kind != 1.0 || cw0 > 0.0) && isPresetCell(pcell)) preset = round(pcell.r * 255.0);
 #ifdef FIXED_PRESET

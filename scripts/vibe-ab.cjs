@@ -25,12 +25,16 @@ const sides = { [rev]: defs + old, work: defs + glow.shaderSource() };
 const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const med = a => { const b = [...a].sort((x, y) => x - y); return b.length % 2 ? b[b.length >> 1] : (b[b.length / 2 - 1] + b[b.length / 2]) / 2; };
 
-const before = { preset: glow.livePreset(), variant: glow.liveVariant() };
+const before = { preset: glow.livePreset(), variant: glow.liveVariant(), eco: glow.liveEco() };
 const got = { [rev]: [], work: [] };
+let skipped = 0;
 try {
   for (let r = 0; r < rounds; r++) for (const k of Object.keys(sides)) {
-    glow.loadLive(sides[k]); sleep(1500); settle();
+    glow.loadLive(sides[k]); sleep(1500);
+    // a side that never loaded reads ~3% and would score as a huge win: drop the whole round (opencode)
+    if (!settle()) { if (k === 'work') got[rev].pop(); skipped++; console.log(`round ${r + 1}: ${k} never settled, round skipped`); break; }
     got[k].push(wtShare(secs));
   }
-} finally { glow.reloadGlow(before.preset ?? undefined, before.variant ?? undefined); }
+} finally { glow.reloadGlow(before.preset ?? undefined, before.variant ?? undefined, before.eco); }
+if (skipped) console.log(`${skipped} round(s) skipped`);
 for (const k of Object.keys(got)) console.log(`${look} ${k.padEnd(5)} median ${med(got[k]).toFixed(1)} %  (${got[k].map(v => v.toFixed(0)).join(' ')})`);
