@@ -24,7 +24,7 @@ const args = process.argv.slice(2);
 if (args.includes('--reload-glow')) {   // the remembered look: after /vibe off the live copy has none (opencode review)
   const g = require('../lib/glow.cjs'), p = prefs.get(), id = g.PRESETS.indexOf(p.vibePreset);
   const lab = { plasmalab: p.vibeLab, alienlab: p.vibeAlienLab, bloomlab: p.vibeBloomLab }[p.vibePreset];
-  for (const l of g.reloadGlow(id >= 0 ? id : undefined, lab || undefined, p.vibeClock === 'eco')) console.log('  ' + l);
+  for (const l of g.reloadGlow(id >= 0 ? id : undefined, lab || undefined, p.vibeClock !== 'smooth')) console.log('  ' + l);
   process.exit(0);
 }
 if (args.includes('--doctor') || args[0] === 'doctor') { require('../lib/doctor.cjs').doctor().then(c => process.exit(c)); return; }
@@ -59,7 +59,7 @@ const { PRESETS, editDistance } = require('../lib/glow.cjs');   // glow looks; i
 status.preset = PRESETS.indexOf(prefs.get().vibePreset); if (status.preset < 0) status.preset = 2;   // unknown/removed look: bloom
 // Lab looks: experiments on a reference look, picked with /vibe <lab> 1-3 (LAB_VARIANT in the live shader).
 const LABS = { plasmalab: { pref: 'vibeLab', names: ['', 'gas colours', 'per-tentacle tint', 'heat'] }, alienlab: { pref: 'vibeAlienLab', names: ['', 'wet gloss', 'light through the skin', 'gloss + light through the skin', '3 + soft self-shadows', '4 + wet clearcoat reflections'] }, bloomlab: { pref: 'vibeBloomLab', names: ['', 'glass orbs', 'pearl', 'hit flare', 'colours by part', 'glass + flare + colours'] } };
-const vibeEco = () => prefs.get().vibeClock === 'eco';   // /vibe eco: looks animate from jam's clock (~60 Hz redraws)
+const vibeEco = () => prefs.get().vibeClock !== 'smooth';   // eco (default): looks animate from jam's clock (~60 Hz redraws)
 status.eco = vibeEco();
 const labVariant = () => { const L = LABS[PRESETS[status.preset]]; return L ? prefs.get()[L.pref] || 1 : 1; };
 ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'bloomlab 1', 'bloomlab 2', 'bloomlab 3', 'bloomlab 4', 'bloomlab 5', 'next', 'eco', 'smooth', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/record': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
@@ -290,7 +290,7 @@ In the conversation:
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to what your speakers play · /vibe device <input> picks an input (remembered; "speakers" resets)
   /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring|alien|plasma|plasmalab [1-3]|alienlab [1-5]|bloomlab [1-5]   pick the glow's look · /vibe next cycles (saved)
-  /vibe eco | smooth      eco: the glow moves with jam's clock (~60 Hz, far less GPU) · smooth: the monitor rate (saved)
+  /vibe eco | smooth      eco (default): the glow moves with jam's clock (~60 Hz, far less GPU) · smooth: the monitor rate (saved)
   esc                     stop the AIs that are working`;
 }
 
