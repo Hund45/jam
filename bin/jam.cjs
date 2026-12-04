@@ -1179,13 +1179,12 @@ async function handle(line) {
   const targets = [], mentioned = [];
   // @<model> works too (@deepseek -> the seat running it); an unknown @name is not dropped silently, which sent
   // "@deepseek ..." to everyone (2026-12-04).
-  const byModel = w => w.length >= 3 ? S.meta.members.filter(m => String(rawModel(m) || '').toLowerCase().includes(w)) : [];
+  const models = Object.fromEntries(S.meta.members.map(m => [m, rawModel(m)]));
   while (words[0] && words[0].startsWith('@')) {
-    const w = words.shift().slice(1).toLowerCase().replace(/[,:;.]+$/, '');
-    if (w === 'all') { targets.push(...S.meta.members); mentioned.push('all'); }
-    else if (known(w)) { if (!S.meta.members.includes(w)) setMembers([...S.meta.members, w], `${w} joined`); targets.push(w); mentioned.push(w); }
-    else if (byModel(w).length === 1) { targets.push(byModel(w)[0]); mentioned.push(byModel(w)[0]); }
-    else { console.log(dim(`  nobody here is called @${w} (${S.meta.members.map(m => '@' + m).join(', ')}); not sent`)); return true; }
+    const r = live.resolveMention(words.shift(), S.meta.members, models, known);
+    if (r.all) { targets.push(...S.meta.members); mentioned.push('all'); }
+    else if (r.ai) { if (!S.meta.members.includes(r.ai)) setMembers([...S.meta.members, r.ai], `${r.ai} joined`); targets.push(r.ai); mentioned.push(r.ai); }
+    else { console.log(dim(`  ${r.error}; not sent`)); return true; }
   }
   const text = words.join(' ');
   if (!text) return true;

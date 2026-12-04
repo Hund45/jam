@@ -106,3 +106,12 @@ test('go arms only the current plan; a stopped turn is parked, not stuck at doin
   assert.strictEqual(L.parkStopped(stuck, 'codex'), stuck.replace('| doing', '| hold'));
   assert.strictEqual(L.parkStopped(stuck, 'copilot'), stuck, 'only the stopped AI');
 });
+
+test('resolveMention: punctuation, model names, two seats on one model, unknown names', () => {
+  const m = ['claude', 'opencode', 'codex'], models = { claude: 'claude-opus-5-5', opencode: 'opencode/deepseek-v4.1-flash-free', codex: 'gpt-6-luna' };
+  assert.deepStrictEqual(L.resolveMention('@opencode,', m, models), { ai: 'opencode' }, 'the comma the user typed');
+  assert.deepStrictEqual(L.resolveMention('@deepseek', m, models), { ai: 'opencode' });
+  assert.deepStrictEqual(L.resolveMention('@ALL:', m, models), { all: true });
+  assert.match(L.resolveMention('@luna', [...m, 'copilot'], { ...models, copilot: 'gpt-6-luna' }).error, /matches @codex and @copilot/);
+  assert.match(L.resolveMention('@bob', m, models).error, /nobody here is called @bob/);
+});
