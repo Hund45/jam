@@ -59,6 +59,18 @@ test('doneOnBoard: a waiting task whose deps are done is open (kaleidoscope run,
   assert.ok(d2.has('codex') && !d2.has('copilot'), 'once codex is done, copilot\'s task is open');
 });
 
+test('readyToResume with the board: a dep with a pending task holds, a review loop does not', () => {
+  const b = ['- codex: old | files: TD | done', '- copilot: old | files: none | done', '- claude: kaleido | files: TD | done',
+    '- codex (light model): AFTER claude, panel | files: TD | doing',
+    '- copilot (light model): AFTER codex, glow | files: TD | doing',
+    '- opencode: AFTER copilot, review | files: none | doing'].join('\n');
+  const r = { finished: { copilot: 5 }, ends: { copilot: 5 }, starts: {}, held: new Set(['codex', 'copilot', 'opencode']), board: b, members };
+  assert.deepStrictEqual(L.readyToResume(L.waits(b, members), r).map(x => x.ai), ['codex'], 'only codex; a finished copilot turn does not release opencode');
+  const loop = '- claude: effect | files: a | done\n- codex: AFTER claude, panel | files: b | doing\n- claude: AFTER codex, final review | files: none | doing';
+  const r2 = { finished: {}, ends: {}, starts: {}, held: new Set(['codex', 'claude']), board: loop, members };
+  assert.deepStrictEqual(L.readyToResume(L.waits(loop, members), r2).map(x => x.ai), ['codex'], 'claude\'s review waiting on codex does not hold codex');
+});
+
 test('readyToResume: a dep that is still running is not done', () => {
   const r = { finished: { codex: 1 }, ends: { codex: 1 }, starts: {}, held: new Set(['copilot']), boardDone: new Set(['codex']) };
   assert.deepStrictEqual(L.readyToResume(new Map([['copilot', ['codex']]]), r, a => a === 'codex'), []);

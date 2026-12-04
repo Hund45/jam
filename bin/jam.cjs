@@ -719,7 +719,7 @@ function finalCheck() {
 function resumeWaiting() {
   if (!goRound || work?.stopped) return;
   const board = readBoard();
-  const ready = live.readyToResume(live.waits(board, S.meta.members), { ...goRound, boardDone: live.doneOnBoard(board, S.meta.members) },
+  const ready = live.readyToResume(live.waits(board, S.meta.members), { ...goRound, boardDone: live.doneOnBoard(board, S.meta.members), board, members: S.meta.members },
     a => lane(a).busy || lane(a).pending.length > 0);
   for (const { ai, deps } of ready) {
     // A dep released by its "| done" board line counts as finished now; its turn ending later is not a second
