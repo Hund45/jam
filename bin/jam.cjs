@@ -14,6 +14,7 @@ const project = require('../lib/project.cjs');
 const claims = require('../lib/claims.cjs');
 const review = require('../lib/review.cjs');
 const record = require('../lib/record.cjs');
+const testgate = require('../lib/testgate.cjs');
 const models = require('../lib/models.cjs');
 const { freshReason, agreedPrompt, parseAgreed, addAgreed } = live;
 const ui = require('../lib/ui.cjs');
@@ -62,7 +63,7 @@ const LABS = { plasmalab: { pref: 'vibeLab', names: ['', 'gas colours', 'per-ten
 const vibeEco = () => prefs.get().vibeClock !== 'smooth';   // eco (default): looks animate from jam's clock (~60 Hz redraws)
 status.eco = vibeEco();
 const labVariant = () => { const L = LABS[PRESETS[status.preset]]; return L ? prefs.get()[L.pref] || 1 : 1; };
-ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'bloomlab 1', 'bloomlab 2', 'bloomlab 3', 'bloomlab 4', 'bloomlab 5', 'next', 'eco', 'smooth', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/fresh': Object.keys(AIS), '/record': [], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
+ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'bloomlab 1', 'bloomlab 2', 'bloomlab 3', 'bloomlab 4', 'bloomlab 5', 'next', 'eco', 'smooth', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/fresh': Object.keys(AIS), '/record': [], '/hooks': ['on', 'off', 'test'], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
 let S; // Session
 const handoff = require('../lib/handoff.cjs');
 const HANDOFF = handoff.handoffFile();     // a shared NOW.md with a Handoff log, if this machine keeps one
@@ -287,7 +288,7 @@ In the conversation:
   /decide <text>          record a decision (goes into brief.md, every AI sees it)
   /propose                lead AI suggests decisions; you pick which to accept
   /log                    live feed of every command, tool call and result in a pane on the right (again: close)
-  /brief                  show the brief · /fresh <ai> start a seat fresh · /tokens token use per AI · /record how real each model's issues were · /help · /quit
+  /brief                  show the brief · /fresh <ai> start a seat fresh · /tokens token use per AI · /record how real each model's issues were · /hooks on|off pre-push check (tests + open issues) for every AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to what your speakers play · /vibe device <input> picks an input (remembered; "speakers" resets)
   /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring|alien|plasma|plasmalab [1-3]|alienlab [1-5]|bloomlab [1-5]   pick the glow's look · /vibe next cycles (saved)
@@ -362,6 +363,24 @@ function fmt(e) {
 const convo = evs => evs.map(fmt).filter(Boolean).join('\n\n');
 
 // Issue lines for this AI written since its last turn (the hook only reaches Claude, and only mid-turn).
+// No test command for the project (lib/testgate.cjs): the lead hears it once per project and jam, in its next packet,
+// and proposes one to the user. Slow commands (builds) run only in the pre-push hook: say so instead.
+let testAsk = '';
+function noteTestGate(root) {
+  if (!root || process.env.JAM_AUTOTEST === 'off') return;
+  const p = testgate.plan(root);
+  if (p.slow) { status.log(jl(`    ${p.cmd} is slow: it runs before a push (/hooks on), not after each commit`)); return; }
+  if (p.source !== 'unknown') return;
+  const asked = S.meta.testAsked || (S.meta.testAsked = []);
+  if (asked.some(r => project.samePath(r, root))) return;
+  asked.push(root); S.saveMeta();
+  testAsk = testgate.askText(root, p);
+  status.log(jl(`    no test gate in ${root}: ${S.meta.lead} will propose one`));
+}
+function testBlock(ai) {
+  if (!testAsk || ai !== S.meta.lead) return '';
+  const t = testAsk; testAsk = ''; return t;
+}
 function issueBlock(ai) {
   const { text } = live.readFrom(live.liveFile(S.dir), S.provider(ai).liveSeen || 0);
   const lines = live.issuesFor(text, ai);
@@ -386,9 +405,9 @@ function packetFor(ai, mode) {
   if (!p.sessionId) {
     const recent = S.events.filter(e => fmt(e)).slice(-15);          // fresh session: brief + the last 15 messages
     const state = p.handoff ? `--- your own state before this fresh session (your earlier session ended to save tokens) ---\n${p.handoff}\n` : '';
-    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n${board}${state}${usageBlock(ai, mode)}${issueBlock(ai)}--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
+    return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n${board}${state}${usageBlock(ai, mode)}${issueBlock(ai)}${testBlock(ai)}--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
   }
-  return `${framing(ai, mode, !full)}\n${boardPart}${usageBlock(ai, mode)}${issueBlock(ai)}--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
+  return `${framing(ai, mode, !full)}\n${boardPart}${usageBlock(ai, mode)}${issueBlock(ai)}${testBlock(ai)}--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
 }
 // A turn went through: remember what this seat has seen (rules, board), its context size, and its working state.
 function sentPacket(ai, r) {
@@ -835,6 +854,7 @@ async function autoReview(author, from, tried = [], tests = undefined) {
       live.append(S.dir, { ai: 'jam', state: `issue → ${author}`, summary: `${tests.cmd} fails after ${to.slice(0, 7)}: ${tests.tail}`, files: [root] });
       status.log(`  ${rgb([230, 150, 70], '✗')} ${dim(`${tests.cmd} fails after ${author}'s commits: ${tests.tail}`)}`);
     } else if (tests) status.log(jl(`    ${tests.cmd} passes after ${author}'s commits`));
+    else noteTestGate(root);
   }
   const onBoard = !tried.length && live.boardReviewer(readBoard(), author, S.meta.members);
   if (onBoard) { status.log(jl(`    ${onBoard}'s review task on the board covers ${author}'s ${list.length} new commit(s)`)); return; }
@@ -1253,6 +1273,19 @@ async function handle(line) {
         for (const r of rows) console.log(`  ${(r.enough ? bold : dim)(String(r.real ?? '–').padStart(3) + '%')} ${r.model} ${dim(`· ${r.fixed} fixed · ${r.rejected} rejected · ${r.unanswered} unanswered · ${r.sessions} jam${r.sessions > 1 ? 's' : ''}`)}`);
         const poor = record.poorSeats(S.meta.models || {});
         if (poor.length) console.log(dim(`  skipped as reviewer while others are free: ${poor.join(', ')}`));
+        return true;
+      }
+      case '/hooks': {                                              // git pre-push check for every seat (lib/testgate.cjs)
+        const root = S.project && S.project.root;
+        if (!root) { console.log(dim('  no project yet: jam picks one up when an AI works in a git folder')); return true; }
+        const sub = (arg || '').trim().toLowerCase();
+        if (sub === 'on' || sub === 'off') {
+          const err = sub === 'on' ? testgate.install(root) : testgate.uninstall(root);
+          console.log(dim(err ? `  ${err}` : sub === 'on' ? `  pre-push hook on in ${root}: every push runs the tests and, inside a jam, waits for open issues` : `  pre-push hook off in ${root}`));
+        }
+        if (sub === 'test') { const r = await testgate.prepush(root, {}, m => console.log(dim('  ' + m))); console.log(dim(r ? `  would stop a push: ${r}` : '  a push would go through')); return true; }
+        const h = testgate.hookState(root), p = testgate.plan(root);
+        console.log(dim(`  ${root}: hook ${h.state} · test: ${p.cmd ? p.cmd + (p.slow ? ' (slow, push only)' : '') : p.source === 'none' ? 'none' : 'not set' + (p.hint ? ' (guess: ' + p.hint + ')' : '')} · set it in ${testgate.CONFIG}`));
         return true;
       }
       case '/decide': if (!arg) console.log(dim('  /decide <text>')); else { S.decide(arg); console.log(dim('  recorded in brief.md')); } return true;

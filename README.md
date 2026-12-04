@@ -87,6 +87,11 @@ building on a version that is gone. `JAM_CLAIMS=off` turns the blocking off.
 - **Track record.** `/record` shows, per model and across all your jams, how many of its issues turned out real
   (answered "fixed →") or not ("rejected →"). A model with at least 4 answered issues and under 40% real is skipped
   as reviewer while another AI can review.
+- **Test gate per project.** jam runs the project's tests after each commit, before the review: the command in the
+  project's `.jam.json` (`{"test": "..."}`), else a real `npm test`. `"slow": true` (an Unreal build) runs only before a
+  push; `{"test": "none"}` means nothing to test. A project without either: the lead proposes a command once and saves
+  it on the user's ok. `/hooks on` adds a git pre-push hook, so every AI's push (and yours) waits for passing tests and,
+  inside a jam, for the pushing AI's open issues. `/hooks` shows the state, `/hooks test` dry-runs it, `/hooks off` removes it.
 - **Open issues.** The working bar shows an AI's unanswered issues, and Claude's `git push` is refused while issues raised
   for it are unanswered (`JAM_PUSHGUARD=off` turns that off).
 - **Stalled turns.** An AI that sends nothing at all for 4 minutes (`JAM_STALL_MIN`) has its turn stopped, with a

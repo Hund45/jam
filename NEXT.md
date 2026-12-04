@@ -11,8 +11,8 @@ file-change checks, issue delivery, commit reviews, and model-based lead selecti
 - Consider `/td on|off` to avoid loading the full TDMCP tool list when it is not
   needed, and a jam-enforced lock for TD tools.
 - Investigate concrete Gemini/agy reliability failures before making changes.
-- Add onboarding for projects that do not have notes yet, and a test gate so a
-  board task is not marked done until its project tests pass.
+- Add onboarding for projects that do not have notes yet. The per-project test command and the pre-push hook
+  exist (lib/testgate.cjs); still open: a board task is not marked done until its project tests pass.
 
 ## Safety boundary
 
