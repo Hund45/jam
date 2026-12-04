@@ -413,10 +413,11 @@ function considerFresh(ai) {
   if (!p.sessionId || !live.offerFresh(p.ctx, p.offered)) return;
   const block = live.freshBlocker({ board: readBoard(), members: S.meta.members, ai, openIssues: Object.values(openFor(ai)).reduce((a, b) => a + b, 0), goRound: !!goRound });
   if (block) return;                                            // asked again at a later turn end
-  p.offered = p.ctx; S.saveMeta();
   const st = p.lastState || '';
+  if (st.startsWith('INCOMPLETE')) return;                      // unfinished work stays in its session (codex review)
+  p.offered = p.ctx; S.saveMeta();
   status.log(jl(`    ${ai} reads ${fmtK(p.ctx)} context per model call (every tool call re-reads it). /fresh ${ai} starts it fresh with the brief, board, recent messages + its state:`));
-  status.log(dim(`      ${st.slice(0, 220) || '(no state line)'}`) + (st.startsWith('INCOMPLETE') ? jl('  · looks unfinished: better after its next turn') : ''));
+  status.log(dim(`      ${st.slice(0, 220) || '(no state line)'}`) + '');
 }
 // Before a turn: a seat idle longer than its prompt cache lives re-reads its whole context at full price; start it
 // fresh instead when nothing of it is open.
