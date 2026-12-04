@@ -16,6 +16,6 @@ test('shader marker scan stays within one quarter of the screen', () => {
 });
 
 test('shader does not restore a one-pixel walk for run edges', () => {
-  const oldWalk = /\[loop\]\s*for\s*\(\s*int\s+x\s*=\s*1\s*;\s*x\s*<\s*(?:48|64|80)\b/i;
+  const oldWalk = /\[loop\]\s*for\s*\(\s*int\s+(\w+)\s*=\s*1\s*;\s*\1\s*<\s*(?:48|64|80)\b/i;
   assert.doesNotMatch(shader, oldWalk, 'run edges should use the bounded binary search, not a 1 px walk');
 });
