@@ -836,6 +836,8 @@ async function autoReview(author, from, tried = [], tests = undefined) {
       status.log(`  ${rgb([230, 150, 70], '✗')} ${dim(`${tests.cmd} fails after ${author}'s commits: ${tests.tail}`)}`);
     } else if (tests) status.log(jl(`    ${tests.cmd} passes after ${author}'s commits`));
   }
+  const onBoard = !tried.length && live.boardReviewer(readBoard(), author, S.meta.members);
+  if (onBoard) { status.log(jl(`    ${onBoard}'s review task on the board covers ${author}'s ${list.length} new commit(s)`)); return; }
   const avail = await usable(S.meta.members.filter(m => m !== author && !tried.includes(m)));
   const family = Object.fromEntries(S.meta.members.map(m => [m, review.familyOf(m, (S.meta.models && S.meta.models[m]) || configModel(m))]));
   const costly = (process.env.JAM_NAMED_ONLY ?? 'copilot').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== 'off');

@@ -105,3 +105,16 @@ test('extra claude seats: own name, claude CLI underneath, --model flag', () => 
   assert.strictEqual(A.configModel('sonnet'), 'claude-sonnet-5-5');
   assert.strictEqual(A.prettyModel(A.configModel('haiku')), 'Haiku 5.5');
 });
+
+test('a board review task after the author covers the after-commit review; hold, done and own lines do not', () => {
+  const ms = ['claude', 'codex', 'haiku'];
+  const b = s => `- claude: build x | files: a.js | done\n${s}`;
+  assert.strictEqual(L.boardReviewer(b('- codex: AFTER claude, review that commit once | files: none | todo'), 'claude', ms), 'codex');
+  assert.strictEqual(L.boardReviewer(b('- haiku: AFTER claude and codex, review a336023 | files: none | doing'), 'claude', ms), 'haiku');
+  assert.strictEqual(L.boardReviewer(b('- codex: AFTER claude, review that commit | files: none | hold'), 'claude', ms), null);
+  assert.strictEqual(L.boardReviewer(b('- codex: AFTER claude, review that commit | files: none | done'), 'claude', ms), null);
+  assert.strictEqual(L.boardReviewer(b('- codex: review the docs | files: none | todo'), 'claude', ms), null);
+  assert.strictEqual(L.boardReviewer(b('- codex: AFTER claude, write tests | files: t.js | todo'), 'claude', ms), null);
+  assert.strictEqual(L.boardReviewer(b('- claude: AFTER codex, review it | files: none | todo'), 'claude', ms), null);
+  assert.strictEqual(L.boardReviewer(b('- opencode: AFTER claude, review it | files: none | todo'), 'claude', ms), null);
+});
