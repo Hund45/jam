@@ -198,3 +198,43 @@ test('worker seats sit out plain messages but answer when named, tasked, leading
   assert.deepStrictEqual(L.answering(M, { text: 'claude2 look', board: '', lead: 'claude', namedOnly: w }), ['claude', 'claude2']);
   assert.deepStrictEqual(L.answering(M, { text: 'go', board: '', lead: 'claude', go: true, namedOnly: w }), M);
 });
+
+// Scale step 3 (2026-12-05): task IDs and the pool.
+test('AFTER #id waits for exactly that task; boards without ids parse as before', () => {
+  const M = ['claude', 'claude2', 'codex'];
+  const b = [
+    '- claude: seam | id: seam | files: S | doing',
+    '- claude: docs | files: D | todo',
+    '- codex: AFTER #seam, pickup | files: P | todo',
+  ].join('\n');
+  assert.strictEqual(L.nextTask(b, 'codex', M), -1);                          // seam not done yet
+  assert.strictEqual(L.hasTodo(b, 'codex'), true);
+  const d = b.replace('| doing', '| done');
+  assert.strictEqual(L.nextTask(d, 'codex', M), 2);                           // claude's docs line does not hold it
+  assert.match(L.markDoing(d, 'codex', M), /codex: AFTER #seam, pickup \| files: P \| doing/);
+  assert.deepStrictEqual(L.idDeps('- x: AFTER #a and #b-2, y | id: c | todo'), ['a', 'b-2']);
+  assert.strictEqual(L.idOf('- x: y | id: Seam | todo'), 'seam');
+  const old = '- claude: a | done\n- codex: AFTER claude, b | todo';            // no ids: unchanged behaviour
+  assert.strictEqual(L.nextTask(old, 'codex', M), 1);
+});
+
+test('a free seat claims the first pool line of its level; deps, ids and locks are respected', () => {
+  const M = ['claude', 'claude2', 'claude3', 'haiku'];
+  const level = a => (a === 'haiku' ? 1 : 3);
+  const b = [
+    '- claude: seam | id: seam | doing',
+    '- any(strong): pickup | files: P | lock: editor | todo',
+    '- any(strong): AFTER #seam, fx | files: F | todo',
+    '- any: notes | files: N | todo',
+  ].join('\n');
+  const c = L.claimPool(b, M, 'claude2', level);
+  assert.strictEqual(c.line, 1);
+  assert.match(c.board, /- claude2 \(from any strong\): pickup \| files: P \| lock: editor \| doing/);
+  assert.strictEqual(L.claimPool(c.board, M, 'claude3', level, () => true).line, 3);   // fx waits on #seam, lock taken
+  assert.strictEqual(L.claimPool(b, M, 'haiku', level).line, 3);                       // light seat: only "any"
+  const seamDone = c.board.replace('seam | id: seam | doing', 'seam | id: seam | done');
+  assert.strictEqual(L.claimPool(seamDone, M, 'claude3', level, () => true).line, 2);
+  // the claimed line is the seat's own task now: its done: closes it
+  assert.match(L.markDone(c.board, 'claude2', M), /claude2 \(from any strong\): pickup .*\| done/);
+  assert.strictEqual(L.claimPool('- claude: x | done', M, 'claude2', level), null);
+});

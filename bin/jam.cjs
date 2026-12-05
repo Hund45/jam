@@ -311,7 +311,7 @@ const GO_END = /(?<!\b(?:the|a|my|your|give|say|said)\s+["']?)\bgo[!.\s"']*$/i;
 const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && (GO.test(t) || GO_END.test(t)); };
 
 const GO_LINES = {
-  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | done when: <a result another AI can check, e.g. npm test passes and /hooks shows on> | todo" (your own line: "| doing"). The reviewer checks the work against done when. A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Use AFTER only when the task needs that result, and split per piece: in "codex: pickup" and "opencode: FX" that both need only your seam, both are "AFTER claude" and run in parallel, not one AFTER the other. Something only one AI can use at a time (one editor play session, one level save, one device) gets "| lock: <name>" before the state instead of an AFTER chain (e.g. "| lock: editor | todo"); jam runs one task per lock at a time. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
+  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | done when: <a result another AI can check, e.g. npm test passes and /hooks shows on> | todo" (your own line: "| doing"). The reviewer checks the work against done when. A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Use AFTER only when the task needs that result, and split per piece: in "codex: pickup" and "opencode: FX" that both need only your seam, both are "AFTER claude" and run in parallel, not one AFTER the other. Something only one AI can use at a time (one editor play session, one level save, one device) gets "| lock: <name>" before the state instead of an AFTER chain (e.g. "| lock: editor | todo"); jam runs one task per lock at a time. Work any free seat can do goes to the pool: "- any(strong): <task> | files: … | todo" (any, any(light), any(medium), any(strong)); jam hands it to the first free seat of at least that level, so you need not pick who. Name a task with "| id: <name>" and let another wait on exactly that task with "AFTER #<name>". Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
   'go-follow': '\nThe user said go. The lead has written the split onto the jam board (below). Do only the tasks the board gives you, and do not edit files the board gives to another AI. If the board gives you nothing, say so in one line and stop. If your task waits on another AI ("AFTER ...") that has not written its done line in the live notes yet, do not poll, sleep or wait: say in one line what you wait for and end your turn; jam starts you again when it is done. End your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
   go: '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Keep the jam board (below) current and stay in the files it gives you. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
 };
@@ -680,7 +680,7 @@ function workEnd() {
 const boardFile = () => path.join(S.dir, 'board.md');
 const readBoard = () => { try { return fs.readFileSync(boardFile(), 'utf8').trim(); } catch { return ''; } };
 const boardMtime = () => { try { return fs.statSync(boardFile()).mtimeMs; } catch { return 0; } };
-const BOARD_STATES = 'line ends: todo = ready, jam starts it once its AFTER deps are done; hold = parked, starts only when the user says go (use it for resets and for plans the user has not approved); doing = jam writes it when the AI starts; done = finished, releases the next; "| lock: <name>" before the state = one task per lock at a time';
+const BOARD_STATES = 'line ends: todo = ready, jam starts it once its AFTER deps are done; hold = parked, starts only when the user says go (use it for resets and for plans the user has not approved); doing = jam writes it when the AI starts; done = finished, releases the next; "| lock: <name>" before the state = one task per lock at a time; "| id: x" names a task, "AFTER #x" waits for it; "- any(strong): …" = a pool task for the first free seat of that level';
 const boardBlock = () => { const b = live.boardForPrompt(readBoard()); return `--- board (${boardFile()}; ${BOARD_STATES}) ---\n${b || '(empty)'}\n`; };
 const warned = new Set();
 function watchWrite(ai, text) {                                    // returns the written file (for live.md), or null
@@ -768,11 +768,14 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
         if (held.length) status.log(jl('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
         warnParked(board, held);
         for (const ai of rest) if (!held.includes(ai)) {
-          const b0 = readBoard(), owner = live.lockedBy(b0, S.meta.members, ai, seatBusy);   // one task per lock at a time
+          const b0 = readBoard(), owner = live.lockedBy(b0, S.meta.members, ai, seatBusy);
+          if (!live.hasTodo(b0, ai) && live.claimPool(b0, S.meta.members, ai, () => 9)) { status.log(jl(`    ${ai} has no task of its own: it takes one from the pool`)); continue; }   // fillPool below
+          if (live.nextTask(b0, ai, S.meta.members) < 0 && live.hasTodo(b0, ai)) { goRound.held.add(ai); status.log(jl(`    ${ai} waits: its task's AFTER #id is not done yet`)); continue; }   // one task per lock at a time
           if (owner) { goRound.held.add(ai); status.log(jl(`    ${ai} waits for the ${lockName(b0, ai)} lock (${owner} has it)`)); continue; }
           try { const b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}
           enqueue(ai, 'go-follow');
         }
+        setImmediate(() => fillPool().catch(() => {}));
       });
       goRound.multi = true;                                          // several AIs share the work: final check at the end
     }
@@ -848,6 +851,33 @@ function parkStale(why) {
     status.log(jl(`    ${r.ais.join(', ')}: "| doing" without a running turn${why === 'start' ? ' (left from the last jam)' : ''} is parked (hold); go resumes it`));
   } catch {}
 }
+// Pool (scale step 3): free seats take "- any(<level>): …" lines. A seat is free when it does not work and has no
+// open task of its own; jam checks its usage first, then claims the line on the board (one process: no two seats get
+// the same line) and starts it like any board task.
+let filling = false;
+async function fillPool() {
+  if (!goRound || work?.stopped || filling) return;
+  if (!/^\s*-\s*any\s*(?:\([^)]*\))?\s*:.*\|\s*todo\s*$/im.test(readBoard())) return;
+  filling = true;
+  try {
+    const board = readBoard();
+    const free = S.meta.members.filter(a => !seatBusy(a) && !goRound.held.has(a) && !live.hasTodo(board, a) && !new RegExp(`^\s*-\s*${a}\b[^\n]*\|\s*doing\s*$`, 'im').test(board));
+    if (!free.length) return;
+    let rt = {}; try { rt = models.load(); } catch {}
+    const ms = memberModels(), level = a => models.levelOf(rt, ms[a]);
+    for (const ai of await usable(free)) {
+      if (seatBusy(ai) || work?.stopped) continue;
+      const b0 = readBoard(), c = live.claimPool(b0, S.meta.members, ai, level, seatBusy);
+      if (!c) continue;
+      try { fs.writeFileSync(boardFile(), c.board + NL); } catch { continue; }
+      goRound.starts[ai] = Date.now();
+      const ev = S.add({ kind: 'resume', ai, deps: [] });
+      status.log(jl(`    ${ai} takes a pool task: ${c.board.split(NL)[c.line].replace(/^\s*-\s*/, '').slice(0, 70)}`));
+      lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
+      runLane(ai);
+    }
+  } finally { filling = false; }
+}
 function resumeWaiting() {
   if (!goRound || work?.stopped) return;
   parkStale('resume');
@@ -856,7 +886,9 @@ function resumeWaiting() {
     a => lane(a).busy || lane(a).pending.length > 0);
   for (const { ai, deps } of ready) {
     // Re-read per AI: one started above may just have taken the lock this one needs (its line is "| doing" now).
-    if (live.lockedBy(readBoard(), S.meta.members, ai, seatBusy)) { goRound.held.add(ai); continue; }
+    const bNow = readBoard();
+    if (live.lockedBy(bNow, S.meta.members, ai, seatBusy)) { goRound.held.add(ai); continue; }
+    if (live.nextTask(bNow, ai, S.meta.members) < 0 && live.hasTodo(bNow, ai)) { goRound.held.add(ai); continue; }   // waits on an #id
     // A dep released by its "| done" board line counts as finished now; its turn ending later is not a second
     // finish (2026-12-01: codex was released twice, once by claude's board line and again by claude's turn end).
     const now = Date.now();
@@ -868,6 +900,7 @@ function resumeWaiting() {
     lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
     runLane(ai);
   }
+  setImmediate(() => fillPool().catch(() => {}));
 }
 
 // One review per batch: the lead's turn ended with new commits -> the next seat in turn with usage left reviews them.
