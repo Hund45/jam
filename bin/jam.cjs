@@ -1143,7 +1143,7 @@ async function runLane(ai) {
           // out of usage in a pool task: the line goes back to the pool for the next free seat (live.returnToPool)
           if (turn?.limited) {
             try {
-              const b0 = readBoard(), b1 = live.returnToPool(b0, ai);
+              const b0 = readBoard(), b1 = live.returnToPool(b0, ai, ['', 'light', 'medium', 'strong'][seatLevel()(ai)] || '');
               if (b1 !== b0) {
                 fs.writeFileSync(boardFile(), b1 + '\n');
                 usageSeen[ai] = { ...(usageSeen[ai] || {}), go: false };   // the pool skips it until a check says otherwise

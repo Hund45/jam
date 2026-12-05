@@ -126,3 +126,9 @@ test('a pool task whose seat runs out of usage goes back to the pool with a take
   assert.strictEqual(out[1], '- opencode: named task | files: a | doing');                    // named: parkStopped handles it
   assert.strictEqual(L.returnToPool(out.join('\n').replace('any(light):', 'haiku (from any light):').replace(/\| todo$/m, '| doing'), 'haiku').split('\n')[0].match(/taken over/g).length, 1);   // one note, not two
 });
+
+test('takeover keeps the note on a line without files and the seat level on a line without one (claude2 review of 2089731)', () => {
+  assert.match(L.returnToPool('- opencode (from any medium): short task | doing', 'opencode'), /^- any\(medium\): short task \(taken over: .*\) \| todo$/);
+  assert.match(L.returnToPool('- opencode (from any): task X | files: a | doing', 'opencode', 'medium'), /^- any\(medium\): task X \(taken over: .*\) \| files: a \| todo$/);
+  assert.match(L.returnToPool('- opencode (from any): task X | doing', 'opencode'), /^- any: task X \(taken over: .*\) \| todo$/);   // no level known: any seat
+});
