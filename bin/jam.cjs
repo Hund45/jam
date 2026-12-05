@@ -300,18 +300,14 @@ In the conversation:
   esc                     stop the AIs that are working`;
 }
 
-// A short go-signal to several AIs = work round (everyone starts its agreed part); otherwise parallel = discuss only.
-// Without this, one AI read "do not edit unless explicitly asked" strictly and only acknowledged "go".
-const GO = /^((ok(ay)?|alright|yes|yep|nice|good|cool|great)[\s,!.]*)*(let'?s\s+)?(go|build( it)?|do it|ship it|start)\b/i;
-// A short message that ends in "go" counts too ("…you guys figure it out go"), unless it is a question. No punctuation
-// needed (2026-12-01, the user: "mostly just go, AI should infer the meaning"); in a jam, a trailing go means go.
-// "…before i give the go" is about a go, not one (2026-12-04): no article or "give/say" right before it.
-const GO_END = /(?<!\b(?:the|a|my|your|give|say|said)\s+["']?)\bgo[!.\s"']*$/i;
-// A question is never a go, wherever the go is ("go?", "should we go?"; Codex review: GO ran before the check).
-// A question without "?" is no go either (2026-12-05: "how did this round go" started a go round and re-armed parked
-// tasks, several times): a message that opens with a question word is a question.
-const QUESTION = /^(how|what|why|when|where|who|which|did|does|do|is|are|was|were|can|could|should|would|will|shall)\b/i;
-const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && !QUESTION.test(t) && (GO.test(t) || GO_END.test(t)); };
+// Who decides whether a message starts work (2026-12-05, the user: "i dont want to remember a secret handshake ... AIs
+// should understand from the context"). Word rules kept misfiring ("okay how did it go" started go rounds and re-armed
+// parked tasks; "do it, go" did not), so jam guesses only the plain case: a message that OPENS with go / do it /
+// build it / ship it / start (after filler like okay, yeah, alright, let's) and has no "?" starts a go round at once.
+// Everything else is a normal round, in which the lead decides from the context: it releases work by writing "| todo"
+// lines onto the board, and jam starts them while the lead's turn still runs (watchRelease). No verdict = nothing starts.
+const GO = /^((ok(ay)?|alright|yes|yep|yeah|sure|nice|good|cool|great|so|and|then|well)[\s,!.]*)*(let'?s\s+)?(go|build( it)?|do it|ship it|start)\b/i;
+const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && GO.test(t); };
 
 const GO_LINES = {
   'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | done when: <a result another AI can check, e.g. npm test passes and /hooks shows on> | todo" (your own line: "| doing"). The reviewer checks the work against done when. A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Use AFTER only when the task needs that result, and split per piece: in "codex: pickup" and "opencode: FX" that both need only your seam, both are "AFTER claude" and run in parallel, not one AFTER the other. Something only one AI can use at a time (one editor play session, one level save, one device) gets "| lock: <name>" before the state instead of an AFTER chain (e.g. "| lock: editor | todo"); jam runs one task per lock at a time. Work any free seat can do goes to the pool: "- any(strong): <task> | files: … | todo" (any, any(light), any(medium), any(strong)); jam hands it to the first free seat of at least that level, so you need not pick who. Name a task with "| id: <name>" and let another wait on exactly that task with "AFTER #<name>"; put "[jam #<name>]" in the first line of the commit message for that task, so its review checks the right done when. You take no pool work yourself while others are in the jam. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
@@ -340,8 +336,10 @@ function framing(ai, mode, short = false) {
   return (short ? `[jam] You are ${meta(ai).name} in the jam; the jam rules from your earlier jam messages still apply (lead: ${S.meta.lead}).` : framingRules(ai, mode)) + framingMode(ai, mode) + '\n';
 }
 function framingMode(ai, mode) {
-  return `${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' + live.oneBuilderLine(ai, roundBuilder()) + ' Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' + (S.meta.members.length > 1 ? ' Add what the others are likely to miss (a disagreement, a correction, a risk, a fact); if you would only agree with or repeat the conversation, reply with just: pass. If you are not the lead, keep it to three short lines unless the user asks you for more.' : '') : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}`;
+  return `${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' + live.oneBuilderLine(ai, roundBuilder()) + ' Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' + (S.meta.members.length > 1 ? ' Add what the others are likely to miss (a disagreement, a correction, a risk, a fact); if you would only agree with or repeat the conversation, reply with just: pass. If you are not the lead, keep it to three short lines unless the user asks you for more.' : '') : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}${mode === 'parallel' && S.meta.members.length > 1 ? (ai === S.meta.lead ? LEAD_DECIDES : '\nOnly the lead starts work: never switch board lines to "| todo" yourself.') : ''}`;
 }
+// The lead's verdict on a normal round (see GO above): read from the context, released through the board.
+const LEAD_DECIDES = '\nYou, the lead, decide from the context whether the user wants work started now, not from keywords ("how did it go" is a question; "push and go" or "sounds good, do it" start work). If yes: write the split onto the board as in a go round (the approved "| hold" lines become "| todo", one line per AI, your own "| doing"); jam starts the others\' new todo lines as soon as they appear, then do your own part and end your line "| done". If not, change no board state. If you cannot tell, ask the user in one line.';
 function framingRules(ai, mode) {
   const others = S.meta.members.filter(m => m !== ai).map(m => meta(m).name).join(', ') || 'nobody else yet';
   return `[jam] You are ${meta(ai).name} in a jam: one shared terminal conversation between the user and several AIs (also in: ${others}).
@@ -674,6 +672,12 @@ function workEnd() {
   const w = work; work = null;
   w.off(); status.stop();
   if (w.stopped) console.log(dim('  stopped.'));
+  // What the board holds now, from the board file (2026-12-05, the user: "its hard to see if theres an active task on
+  // the board"): running, waiting, ready, parked; "nothing starts until you approve" when no chain is left.
+  try {
+    const s = live.boardStatus(readBoard(), S.meta.members);
+    if (s) console.log(dim(`  ${s}${pendingReview ? ' · a review waits for the pool' : ''}`));
+  } catch {}
 }
 
 // ---- board: who does what --------------------------------------------------------------------
@@ -764,27 +768,59 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
       status.log(jl(`    ${lead} writes the split onto the board first; ${rest.join(', ')} start${rest.length > 1 ? '' : 's'} as soon as it is there`));
       waitBoard(since, 90000).then(ok => {
         if (!ok) status.log(jl(`    no board update from ${lead} after 90 s; starting ${rest.join(', ')} anyway`));
-        // AFTER tasks whose deps are not done yet are held, not started: no wasted "waiting" turn
-        const board = readBoard(), W = live.waits(board, S.meta.members);
-        const held = live.heldAtLaunch(W, rest, live.doneOnBoard(board, S.meta.members), board, S.meta.members);
-        for (const ai of held) goRound.held.add(ai);
-        if (held.length) status.log(jl('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
-        warnParked(board, held);
-        for (const ai of rest) if (!held.includes(ai)) {
-          const b0 = readBoard(), owner = live.lockedBy(b0, S.meta.members, ai, seatBusy);
-          if (!live.hasTodo(b0, ai) && live.claimPool(b0, S.meta.members, ai, seatLevel())) { status.log(jl(`    ${ai} has no task of its own: it takes one from the pool`)); continue; }   // fillPool below
-          if (live.nextTask(b0, ai, S.meta.members) < 0 && live.hasTodo(b0, ai)) { goRound.held.add(ai); status.log(jl(`    ${ai} waits: its task's AFTER #id is not done yet`)); continue; }   // one task per lock at a time
-          if (owner) { goRound.held.add(ai); status.log(jl(`    ${ai} waits for the ${lockName(b0, ai)} lock (${owner} has it)`)); continue; }
-          try { const b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}
-          enqueue(ai, 'go-follow');
-        }
-        setImmediate(() => fillPool().catch(() => {}));
+        launchRest(rest, enqueue);
       });
       goRound.multi = true;                                          // several AIs share the work: final check at the end
     }
     return;
   }
   for (const ai of targets) enqueue(ai, mode);
+  if (mode === 'parallel' && targets.includes(S.meta.lead)) watchRelease(S.meta.lead, ev, enqueue);
+}
+// Start the others' board tasks once the lead's split is there (go round, or the lead's release in a normal round).
+function launchRest(rest, enqueue) {
+  // AFTER tasks whose deps are not done yet are held, not started: no wasted "waiting" turn
+  const board = readBoard(), W = live.waits(board, S.meta.members);
+  const held = live.heldAtLaunch(W, rest, live.doneOnBoard(board, S.meta.members), board, S.meta.members);
+  for (const ai of held) goRound.held.add(ai);
+  if (held.length) status.log(jl('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
+  warnParked(board, held);
+  for (const ai of rest) if (!held.includes(ai)) {
+    const b0 = readBoard(), owner = live.lockedBy(b0, S.meta.members, ai, seatBusy);
+    if (!live.hasTodo(b0, ai) && live.claimPool(b0, S.meta.members, ai, seatLevel())) { status.log(jl(`    ${ai} has no task of its own: it takes one from the pool`)); continue; }   // fillPool below
+    if (live.nextTask(b0, ai, S.meta.members) < 0 && live.hasTodo(b0, ai)) { goRound.held.add(ai); status.log(jl(`    ${ai} waits: its task's AFTER #id is not done yet`)); continue; }   // one task per lock at a time
+    if (owner) { goRound.held.add(ai); status.log(jl(`    ${ai} waits for the ${lockName(b0, ai)} lock (${owner} has it)`)); continue; }
+    try { const b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}
+    enqueue(ai, 'go-follow');
+  }
+  setImmediate(() => fillPool().catch(() => {}));
+}
+// The lead's verdict in a normal round (LEAD_DECIDES): todo lines for other seats that were not on the board when the
+// message came in mean "start". jam starts them at once, while the lead still works on its own part; no new todo
+// line by the end of its turn means nothing starts. Read from the board file, not from what the AIs say.
+function watchRelease(lead, ev, enqueue) {
+  const before = new Set(live.todoLines(readBoard(), lead));
+  let seen = boardMtime();
+  const t = setInterval(() => {
+    const m = boardMtime();
+    if (m !== seen) {
+      seen = m;
+      const board = readBoard(), fresh = live.todoLines(board, lead).filter(l => !before.has(l));
+      if (fresh.length) {
+        clearInterval(t);
+        if (work?.stopped) return;
+        const rest = S.meta.members.filter(a => a !== lead && live.hasTodo(board, a));
+        const pool = fresh.some(l => /^\s*-\s*any\b/i.test(l));
+        const r = newRound('go', ev.seq);
+        r.releasedBy = lead; r.multi = true;
+        status.log(jl(`    ${lead} released work: starting ${[...rest, ...(pool ? ['the pool'] : [])].join(', ') || 'the board tasks'}`));
+        launchRest(rest, enqueue);
+        return;
+      }
+    }
+    if (!seatBusy(lead)) clearInterval(t);                           // its turn ended without a release: nothing starts
+  }, 1000);
+  t.unref?.();
 }
 
 // Chains: an AI whose board line says "AFTER x and y" ended its turn waiting; once x and y have finished (later than
@@ -795,6 +831,7 @@ let goRound = null;
 // board and nobody ran it, because only go rounds did. Now the board drives the work, whatever the message was.
 function newRound(kind, seq) {
   if (pendingReview) setImmediate(() => runPendingReview('a new round starts'));   // a review never outlives its round
+  if (kind === 'go') snapTestBase();                                 // which tests fail before this round's commits
   if (goRound?.watch) clearInterval(goRound.watch);
   goRound = { kind, seq, starts: {}, ends: {}, finished: {}, held: new Set(), multi: false, checked: false };
   // A "| done" on the board releases waiting AIs at once, not only when a turn ends (2026-12-01: codex, AFTER
@@ -937,6 +974,24 @@ function resumeWaiting() {
   setImmediate(() => fillPool().catch(() => {}));
 }
 
+// Test baseline per project (review.newFailures): the failing test names of the latest run, taken when a go round
+// starts and after each review's run. A tree that was already red does not become an issue for the next author.
+const testBase = root => root && (S.meta.testBase || {})[root.toLowerCase()];
+function setTestBase(root, tests, at = Date.now()) {
+  if (!root || !tests) return;
+  const cur = testBase(root);
+  if (cur && cur.at > at) return;                                    // a newer run already landed
+  (S.meta.testBase ||= {})[root.toLowerCase()] = { at, failing: tests.ok ? [] : (tests.failing || []) };
+  S.saveMeta();
+}
+let snapping = false;
+function snapTestBase() {
+  const root = S.project && S.project.root;
+  if (!root || snapping || !review.testCommand(root)) return;
+  snapping = true;
+  const at = Date.now();
+  review.runTests(root).then(t => setTestBase(root, t, at)).catch(() => {}).finally(() => { snapping = false; });
+}
 // One review per batch: the lead's turn ended with new commits -> the next seat in turn with usage left reviews them.
 // tried: reviewers that already failed on a usage limit for this batch (they are skipped; 2026-12-03 fallback).
 async function autoReview(author, from, tried = [], tests = undefined, force = false) {
@@ -958,9 +1013,15 @@ async function autoReview(author, from, tried = [], tests = undefined, force = f
   // reviewer gets the same result). A failure becomes an issue for the author, so the push guard holds the push.
   if (tests === undefined) {
     tests = await review.runTests(root);
-    if (tests && !tests.ok) {
-      live.append(S.dir, { ai: 'jam', state: `issue → ${author}`, summary: `${tests.cmd} fails after ${to.slice(0, 7)}: ${tests.tail}`, files: [root] });
-      status.log(`  ${rgb([230, 150, 70], '✗')} ${dim(`${tests.cmd} fails after ${author}'s commits: ${tests.tail}`)}`);
+    const nf = review.newFailures(tests, testBase(root));
+    if (tests) setTestBase(root, tests);
+    if (tests && !tests.ok && nf.known && !nf.fresh.length) {        // red before this batch too: not the author's doing
+      tests.preexisting = true;
+      status.log(jl(`    ${tests.cmd} fails, but only in tests that already failed before ${author}'s commits (${nf.old.slice(0, 3).join('; ')})`));
+    } else if (tests && !tests.ok) {
+      const which = nf.known ? `new failures: ${nf.fresh.slice(0, 4).join('; ')}` : tests.tail;
+      live.append(S.dir, { ai: 'jam', state: `issue → ${author}`, summary: `${tests.cmd} fails after ${to.slice(0, 7)}: ${which}`, files: [root] });
+      status.log(`  ${rgb([230, 150, 70], '✗')} ${dim(`${tests.cmd} fails after ${author}'s commits: ${which}`)}`);
     } else if (tests) status.log(jl(`    ${tests.cmd} passes after ${author}'s commits`));
     noteTestGate(root);
   }
@@ -1006,7 +1067,7 @@ async function runLane(ai) {
         status.log(jl(`    ${ai} waits for the agreed points to reach the board`));
         await agreeing;
       }
-      const goTurn = goRound && mode.startsWith('go') ? goRound : null;   // chains: when this go turn started/ended
+      let goTurn = goRound && mode.startsWith('go') ? goRound : null;     // chains: when this go turn started/ended
       const started = Date.now();
       if (goTurn) goTurn.starts[ai] = started;
       const rv = batch.find(b => b.review);
@@ -1038,6 +1099,9 @@ async function runLane(ai) {
         S.add({ kind: 'reviewcheck', ai, author: rv.review.author, range: rv.review.range, checked, ran });
         if (!ran) status.log(dim(`  ${ai}'s review of ${rv.review.range} only read the diff (${checked ? `"checked: ${checked.slice(0, 60)}" runs nothing` : 'no "checked:" line'})`));
       }
+      // The lead released work during this normal turn (watchRelease): its turn is the round's lead turn, so its
+      // finish frees the "AFTER claude" lines like a go-lead turn would.
+      if (!goTurn && goRound?.releasedBy === ai && batch.some(b => b.ev.seq === goRound.seq)) { goTurn = goRound; goTurn.starts[ai] = started; }
       if (goTurn) {
         goTurn.ends[ai] = Date.now();
         // Only a turn that really finished releases the AIs waiting for it; a stopped or broken-off one says so.

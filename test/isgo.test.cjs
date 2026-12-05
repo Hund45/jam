@@ -1,6 +1,7 @@
 'use strict';
-// isGo (bin/jam.cjs): which user messages start a go round. Loaded from the source (jam.cjs runs on require).
-// 2026-12-05: "how did this round go" counted as go and re-armed parked tasks several times.
+// isGo (bin/jam.cjs): the fast path that starts a go round at once. Loaded from the source (jam.cjs runs on require).
+// 2026-12-05: word rules kept misfiring ("how did this round go", "okay how did it go" started go rounds and re-armed
+// parked tasks). Now only a message that opens with a go starts one; anything else goes to the lead, who decides.
 const test = require('node:test');
 const assert = require('assert');
 const fs = require('fs');
@@ -8,13 +9,20 @@ const path = require('path');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'bin', 'jam.cjs'), 'utf8');
 const pick = name => src.split('\n').find(l => l.startsWith(`const ${name} = `));
-const isGo = new Function([pick('GO'), pick('GO_END'), pick('QUESTION'), pick('isGo'), 'return isGo;'].join('\n'))();
+const isGo = new Function([pick('GO'), pick('isGo'), 'return isGo;'].join('\n'))();
 
-test('go messages from real jams start a go round', () => {
-  for (const t of ['go', 'okay go', 'go pool test 3', 'go test the pool', 'lets build it', 'yeah you guys figure it out go']) assert.strictEqual(isGo(t), true, t);
+test('a message that opens with a go starts a go round at once', () => {
+  for (const t of ['go', 'okay go', 'go pool test 3', 'go test the pool', 'lets build it', 'do it, go', 'alright let\'s go', 'yeah do it', 'go if no other objections from other AIs are valid'])
+    assert.strictEqual(isGo(t), true, t);
 });
 
-test('questions are never a go, with or without "?"', () => {
-  for (const t of ['how did this round go', 'how did it go', 'did it go well', 'what did we learn', 'should we go?', 'go?', 'before i give the go'])
+test('questions and chat never start one by themselves (the lead decides those)', () => {
+  for (const t of ['how did this round go', 'okay how did it go', 'and how did it go', 'so how did it go', 'how did it go', 'did it go well',
+    'what did we learn', 'should we go?', 'go?', 'before i give the go', 'how about push AND go', 'yeah you guys figure it out go'])
     assert.strictEqual(isGo(t), false, t);
+});
+
+test('the lead gets the decide rule in normal rounds', () => {
+  assert.ok(/const LEAD_DECIDES = /.test(src));
+  assert.ok(/mode === 'parallel' && S\.meta\.members\.length > 1 \? \(ai === S\.meta\.lead \? LEAD_DECIDES/.test(src));
 });
