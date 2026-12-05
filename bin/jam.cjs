@@ -949,7 +949,7 @@ async function autoReview(author, from, tried = [], tests = undefined) {
   }
   S.meta.reviewRot = pick.rot; S.saveMeta();
   let goal = null;
-  try { goal = live.taskGoal(readBoard(), author, review.changedFiles(root, from, to)); } catch {}
+  try { goal = live.taskGoal(readBoard(), author, review.changedFiles(root, from, to), path.basename(root || '')); } catch {}
   const text = review.reviewText({ author, reviewer: pick.ai, root, from, to, list, tests, goal });
   const ev = S.add({ kind: 'review', ai: pick.ai, author, text });
   status.log(jl(`    ${pick.ai} reviews ${author}'s ${list.length} new commit(s)`));

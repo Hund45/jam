@@ -280,3 +280,9 @@ test('taskGoal file match: dir/* needs whole segments; bare Unreal asset names m
   assert.strictEqual(L.taskGoal(b, 'claude', ['test/a.test.cjs']).doneWhen, 'tests');
   assert.strictEqual(L.taskGoal(b, 'claude', ['Content/FirstPerson/Blueprints/BP_FirstPersonCharacter.uasset']).doneWhen, 'PIE');
 });
+
+test('taskGoal ignores the repo name at the start of files: (claude2 review of a04de74)', () => {
+  const b = '- claude: old jam task | files: jam lib/review.cjs | done when: old goal | done';
+  assert.strictEqual(L.taskGoal(b, 'claude', ['bin/jam.cjs'], 'jam'), null);                 // "jam" is the repo, not bin/jam.cjs
+  assert.strictEqual(L.taskGoal(b, 'claude', ['lib/review.cjs'], 'jam').doneWhen, 'old goal');
+});
