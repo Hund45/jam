@@ -238,3 +238,10 @@ test('a free seat claims the first pool line of its level; deps, ids and locks a
   assert.match(L.markDone(c.board, 'claude2', M), /claude2 \(from any strong\): pickup .*\| done/);
   assert.strictEqual(L.claimPool('- claude: x | done', M, 'claude2', level), null);
 });
+
+test('a light seat is not promised strong pool work (opencode issue on 38af462)', () => {
+  const M = ['claude', 'haiku'], level = a => (a === 'haiku' ? 1 : 3);
+  const b = '- any(strong): x | todo';
+  assert.strictEqual(L.claimPool(b, M, 'haiku', level), null);                 // the go pre-check uses the real level now
+  assert.strictEqual(L.claimPool(b, M, 'claude', level).line, 0);
+});

@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { grabClipboardImages } = require('../lib/clipimg.cjs');
 const { glowActive } = require('../lib/glow.cjs');
-const { AIS, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin, resetBackend, cliOf } = require('../lib/adapters.cjs');
+const { AIS, ensureSeat, runTurn, usageCheck, usageMark, configModel, prettyModel, findBin, resetBackend, cliOf } = require('../lib/adapters.cjs');
 const STALL_MS = (Number(process.env.JAM_STALL_MIN) || 4) * 60000;   // no output at all from a CLI this long: stop the turn
 const { Session, prefs } = require('../lib/store.cjs');
 const live = require('../lib/live.cjs');
@@ -769,7 +769,7 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
         warnParked(board, held);
         for (const ai of rest) if (!held.includes(ai)) {
           const b0 = readBoard(), owner = live.lockedBy(b0, S.meta.members, ai, seatBusy);
-          if (!live.hasTodo(b0, ai) && live.claimPool(b0, S.meta.members, ai, () => 9)) { status.log(jl(`    ${ai} has no task of its own: it takes one from the pool`)); continue; }   // fillPool below
+          if (!live.hasTodo(b0, ai) && live.claimPool(b0, S.meta.members, ai, seatLevel())) { status.log(jl(`    ${ai} has no task of its own: it takes one from the pool`)); continue; }   // fillPool below
           if (live.nextTask(b0, ai, S.meta.members) < 0 && live.hasTodo(b0, ai)) { goRound.held.add(ai); status.log(jl(`    ${ai} waits: its task's AFTER #id is not done yet`)); continue; }   // one task per lock at a time
           if (owner) { goRound.held.add(ai); status.log(jl(`    ${ai} waits for the ${lockName(b0, ai)} lock (${owner} has it)`)); continue; }
           try { const b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}
@@ -854,6 +854,7 @@ function parkStale(why) {
 // Pool (scale step 3): free seats take "- any(<level>): …" lines. A seat is free when it does not work and has no
 // open task of its own; jam checks its usage first, then claims the line on the board (one process: no two seats get
 // the same line) and starts it like any board task.
+const seatLevel = () => { let rt = {}; try { rt = models.load(); } catch {} const ms = memberModels(); return a => models.levelOf(rt, ms[a]); };
 let filling = false;
 async function fillPool() {
   if (!goRound || work?.stopped || filling) return;
@@ -863,8 +864,7 @@ async function fillPool() {
     const board = readBoard();
     const free = S.meta.members.filter(a => !seatBusy(a) && !goRound.held.has(a) && !live.hasTodo(board, a) && !new RegExp(`^\s*-\s*${a}\b[^\n]*\|\s*doing\s*$`, 'im').test(board));
     if (!free.length) return;
-    let rt = {}; try { rt = models.load(); } catch {}
-    const ms = memberModels(), level = a => models.levelOf(rt, ms[a]);
+    const level = seatLevel();
     for (const ai of await usable(free)) {
       if (seatBusy(ai) || work?.stopped) continue;
       const b0 = readBoard(), c = live.claimPool(b0, S.meta.members, ai, level, seatBusy);
@@ -1201,7 +1201,7 @@ function setMembers(next, why) {
   prefs.set({ selection: next });
   console.log(dim(`  ${why} · in: `) + next.map(tag).join(dim(', ')) + dim(` · lead: ${S.meta.lead}`));
 }
-const known = ai => { if (!AIS[ai]) { console.log(dim(`  unknown AI "${ai}". known: ${Object.keys(AIS).join(', ')}`)); return false; } return true; };
+const known = ai => { if (!ensureSeat(ai)) { console.log(dim(`  unknown AI "${ai}". known: ${Object.keys(AIS).join(', ')}`)); return false; } return true; };
 
 async function handle(line) {
   const t = line.trim();
@@ -1455,7 +1455,7 @@ async function start() {
     S = s;
     prefs.set({ last: s.id });
   } else if (withArg.length) {
-    const ks = withArg.filter(k => AIS[k]);
+    const ks = withArg.filter(k => ensureSeat(k));
     if (!ks.length) { console.log('unknown AIs: ' + withArg.join(', ')); process.exit(1); }
     S = Session.create(CWD, ks);
   } else {
@@ -1470,6 +1470,7 @@ async function start() {
     if (r.action === 'resume') S = last;
     else { prefs.set({ selection: r.keys }); S = Session.create(CWD, r.keys); }
   }
+  for (const m of S.meta.members) ensureSeat(m);                // numbered seats of a resumed jam (codex2 …)
   parkStale('start');                                         // no seat works yet: every doing line is a leftover
   handoffStart = handoff.snapshot(HANDOFF, readBoard());
   const exp = S.meta.members.filter(m => AIS[m].experimental);

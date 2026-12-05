@@ -118,3 +118,21 @@ for (const t of ['rate_limit_error', 'Rate-limit hit', 'usage_limit_reached']) a
   assert.deepStrictEqual(A._guardEnv('opencode'), {});
   delete process.env.JAM_GUARD;
 }
+
+// Numbered seats for every CLI family (2026-12-05): made from the base seat on demand.
+require('node:test')('ensureSeat makes codex2 / gemini3 / opencode2 from their base; bad names are refused', () => {
+  const A = require('../lib/adapters.cjs');
+  assert.strictEqual(A.ensureSeat('codex2'), true);
+  assert.strictEqual(A.cliOf('codex2'), 'codex');
+  assert.strictEqual(A.AIS.codex2.name, 'Codex 2');
+  assert.strictEqual(A.configModel('codex2'), A.configModel('codex'));         // same account, same model
+  assert.strictEqual(A.ensureSeat('opencode2'), true);
+  assert.strictEqual(A.cliOf('opencode2'), 'opencode');
+  assert.strictEqual(A.ensureSeat('haiku2'), true);                             // a copy of a copy keeps CLI + model
+  assert.strictEqual(A.cliOf('haiku2'), 'claude');
+  assert.strictEqual(A.configModel('haiku2'), 'claude-haiku-5-5');
+  assert.strictEqual(A.ensureSeat('gemini3'), true);
+  assert.ok(A.AIS.gemini3.experimental);                                        // inherits the base seat's warning
+  for (const bad of ['codex1', 'codex0', 'nobody2', 'codex-2', 'codex_2', '']) assert.strictEqual(A.ensureSeat(bad), false, bad);
+  assert.strictEqual(A.ensureSeat('claude'), true);
+});
