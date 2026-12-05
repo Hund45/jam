@@ -33,3 +33,9 @@ test('the lead gets the decide rule in normal rounds', () => {
   assert.ok(/\(mode === 'parallel' \|\| \(mode === 'quick' && ai === S\.meta\.lead\)\) \? \(ai === S\.meta\.lead \? LEAD_DECIDES/.test(src));   // also when the message goes to the lead alone
   assert.ok(/\(mode === 'parallel' \|\| mode === 'quick'\) && targets\.includes\(S\.meta\.lead\).*watchRelease/.test(src));   // and jam watches its release
 });
+
+test('a lock wake is not called a pool task, and a seat with nothing left is not woken (haiku, final check 2026-12-05)', () => {
+  assert.ok(/kind: 'resume', ai, deps: \[\], pool: true/.test(src));
+  assert.ok(/e\.kind === 'resume' && e\.pool\) return .*you took a pool task/.test(src));
+  assert.ok(/if \(live\.nextTask\(bNow, ai, S\.meta\.members\) < 0\) \{ goRound\.held\.delete\(ai\); continue; \}/.test(src));
+});

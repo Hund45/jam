@@ -360,7 +360,8 @@ function fmt(e) {
   if (e.kind === 'debate') return `[jam] debate ${e.action === 'start' ? (e.speakers ? `started between ${e.speakers.join(' and ')}: "${e.topic}"` : `started: "${e.topic}" - ${e.for} argues FOR, ${e.against} argues AGAINST`) : e.action === 'moderator' ? `- the user stepped in: ${e.text}` : 'paused'}`;
   if (e.kind === 'member') return `[jam] ${e.ai} ${e.action === 'in' ? 'joined' : 'left'} the jam`;
   if (e.kind === 'decision') return `[jam] decision accepted by the user: ${e.text}`;
-  if (e.kind === 'resume' && !(e.deps || []).length) return `[jam] ${e.ai}: you took a pool task; it is your board line marked "(from any …)" and "| doing". Do it now.`;   // pool start: no deps to name
+  if (e.kind === 'resume' && e.pool) return `[jam] ${e.ai}: you took a pool task; it is your board line marked "(from any …)" and "| doing". Do it now.`;   // pool start: no deps to name
+  if (e.kind === 'resume' && !(e.deps || []).length) return `[jam] ${e.ai}: the lock your task waited on is free; your board line is "| doing" now. Do it now.`;   // lock wake (2026-12-05: was told it took a pool task)
   if (e.kind === 'resume') return `[jam] ${e.deps.join(' and ')} finished (see the live notes and the board). ${e.ai}: your task waited on that; do it now.`;
   if (e.kind === 'review') return e.text;
   if (e.kind === 'check') return `[jam] every task on the board is done. ${e.ai}: final check, once. Did everyone do their part, and does the whole thing work together? Check it for real (run it, preview it, test it), not only by reading. Name anything missing or broken as an issue line in the live notes for the AI it belongs to; then tell the user in a few lines what was built and whether it works.`;
@@ -960,7 +961,7 @@ async function fillPool() {
       if (!c) continue;
       try { fs.writeFileSync(boardFile(), c.board + NL); } catch { continue; }
       goRound.starts[ai] = Date.now();
-      const ev = S.add({ kind: 'resume', ai, deps: [] });
+      const ev = S.add({ kind: 'resume', ai, deps: [], pool: true });
       status.log(jl(`    ${ai} takes a pool task: ${c.board.split(NL)[c.line].replace(/^\s*-\s*/, '').slice(0, 70)}`));
       lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
       runLane(ai);
@@ -978,6 +979,8 @@ function resumeWaiting() {
     const bNow = readBoard();
     if (live.lockedBy(bNow, S.meta.members, ai, seatBusy)) { goRound.held.add(ai); continue; }
     if (live.nextTask(bNow, ai, S.meta.members) < 0 && live.hasTodo(bNow, ai)) { goRound.held.add(ai); continue; }   // waits on an #id
+    // nothing left to do (2026-12-05: haiku, held on the mx3 lock, was woken after its L4 line was done)
+    if (live.nextTask(bNow, ai, S.meta.members) < 0) { goRound.held.delete(ai); continue; }
     // A dep released by its "| done" board line counts as finished now; its turn ending later is not a second
     // finish (2026-12-01: codex was released twice, once by claude's board line and again by claude's turn end).
     const now = Date.now();
