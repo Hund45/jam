@@ -308,7 +308,10 @@ const GO = /^((ok(ay)?|alright|yes|yep|nice|good|cool|great)[\s,!.]*)*(let'?s\s+
 // "…before i give the go" is about a go, not one (2026-12-04): no article or "give/say" right before it.
 const GO_END = /(?<!\b(?:the|a|my|your|give|say|said)\s+["']?)\bgo[!.\s"']*$/i;
 // A question is never a go, wherever the go is ("go?", "should we go?"; Codex review: GO ran before the check).
-const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && (GO.test(t) || GO_END.test(t)); };
+// A question without "?" is no go either (2026-12-05: "how did this round go" started a go round and re-armed parked
+// tasks, several times): a message that opens with a question word is a question.
+const QUESTION = /^(how|what|why|when|where|who|which|did|does|do|is|are|was|were|can|could|should|would|will|shall)\b/i;
+const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && !QUESTION.test(t) && (GO.test(t) || GO_END.test(t)); };
 
 const GO_LINES = {
   'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | done when: <a result another AI can check, e.g. npm test passes and /hooks shows on> | todo" (your own line: "| doing"). The reviewer checks the work against done when. A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Use AFTER only when the task needs that result, and split per piece: in "codex: pickup" and "opencode: FX" that both need only your seam, both are "AFTER claude" and run in parallel, not one AFTER the other. Something only one AI can use at a time (one editor play session, one level save, one device) gets "| lock: <name>" before the state instead of an AFTER chain (e.g. "| lock: editor | todo"); jam runs one task per lock at a time. Work any free seat can do goes to the pool: "- any(strong): <task> | files: … | todo" (any, any(light), any(medium), any(strong)); jam hands it to the first free seat of at least that level, so you need not pick who. Name a task with "| id: <name>" and let another wait on exactly that task with "AFTER #<name>"; put "[jam #<name>]" in the first line of the commit message for that task, so its review checks the right done when. You take no pool work yourself while others are in the jam. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
@@ -859,12 +862,13 @@ const seatLevel = () => { let rt = {}; try { rt = models.load(); } catch {} cons
 let filling = false;
 // A review that came while pool lines were open waits until the pool is empty (2026-12-05 pool test 1: the review
 // took claude2 away from the pool and the parallel run became a queue).
-let pendingReview = null;
+let pendingReview = null, pendingTimer = null;
 const poolOpen = board => /^\s*-\s*any\s*(?:\([^)]*\))?\s*:.*\|\s*todo\s*$/im.test(board);
 // Runs the waiting review once (pool empty, 10 min passed, or a new go round); force: it is not deferred again.
 function runPendingReview(why) {
   if (!pendingReview || work?.stopped) return;
   const [author, from, tried, tests] = pendingReview; pendingReview = null;
+  clearTimeout(pendingTimer); pendingTimer = null;   // the old 10-min timer must not run a later waiting review early
   status.log(jl(`    ${why}: the review that waited runs now`));
   autoReview(author, from, tried, tests, true).catch(() => {});
 }
@@ -877,7 +881,8 @@ async function fillPool() {
     // The lead integrates (review, merge, commit) and takes no pool work, unless an open line needs a level no other
     // seat has (claude2 review of 9ed6106: lead + haiku and an any(strong) line deadlocked the pool and the review).
     const level = seatLevel(), need = { light: 1, medium: 2, strong: 3 };
-    const others = Math.max(0, ...S.meta.members.filter(a => a !== S.meta.lead).map(level));
+    // only seats that can work count: one last seen out of usage cannot take the line (claude2 review of 42cc6c4)
+    const others = Math.max(0, ...S.meta.members.filter(a => a !== S.meta.lead && usageSeen[a]?.go !== false).map(level));
     const leadNeeded = [...board.matchAll(/^\s*-\s*any\s*(?:\(\s*(\w+)\s*\))?\s*:.*\|\s*todo\s*$/gim)].some(m => (need[(m[1] || '').toLowerCase()] || 0) > others);
     const free = S.meta.members.filter(a => (a !== S.meta.lead || leadNeeded) && !seatBusy(a) && !goRound.held.has(a) && !live.hasTodo(board, a) && !live.hasDoing(board, a));
     if (!free.length) return;
@@ -941,7 +946,7 @@ async function autoReview(author, from, tried = [], tests = undefined, force = f
       status.log(jl(`    ${author}'s commits get reviewed once the open pool tasks are taken (at the latest in 10 min)`));
       // Never lost (claude2 review of 9ed6106): a pool line stuck on a lock or dep, a stop or the round ending would
       // otherwise keep it waiting for good. After 10 min it runs anyway; a new go round runs it at once (newRound).
-      setTimeout(() => runPendingReview('waited 10 min'), 600000).unref?.();
+      pendingTimer = setTimeout(() => runPendingReview('waited 10 min'), 600000); pendingTimer.unref?.();
     }
     pendingReview = pendingReview ? [author, pendingReview[1], tried, tests] : [author, from, tried, tests];   // keep the oldest from
     return;
