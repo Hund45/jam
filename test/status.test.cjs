@@ -115,3 +115,14 @@ test('prompts: "Claude 2" names claude2 (display name), not claude (claude2 revi
   assert.match(L.condenseReply(r, 'claude', 'log', 1200, 'Claude'), /\(full reply: log\)$/);   // not to claude: condensed
   assert.strictEqual(L.condenseReply('Claude, check this.\ndone: x', 'claude', 'log', 1200, 'Claude'), 'Claude, check this.\ndone: x');
 });
+
+test('a pool task whose seat runs out of usage goes back to the pool with a takeover note; named tasks do not (lock test)', () => {
+  const b = [
+    '- opencode (from any light): lock test L3: add a section | files: scratch/mx3/shared.md | done when: x | lock: mx3 | doing',
+    '- opencode: named task | files: a | doing',
+  ].join('\n');
+  const out = L.returnToPool(b, 'opencode').split('\n');
+  assert.match(out[0], /^- any\(light\): lock test L3: add a section \(taken over: opencode stopped on its usage limit mid-task; check what is already done before you redo anything\) \| files: scratch\/mx3\/shared\.md \| done when: x \| lock: mx3 \| todo$/);
+  assert.strictEqual(out[1], '- opencode: named task | files: a | doing');                    // named: parkStopped handles it
+  assert.strictEqual(L.returnToPool(out.join('\n').replace('any(light):', 'haiku (from any light):').replace(/\| todo$/m, '| doing'), 'haiku').split('\n')[0].match(/taken over/g).length, 1);   // one note, not two
+});

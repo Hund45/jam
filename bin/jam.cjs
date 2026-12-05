@@ -1140,6 +1140,19 @@ async function runLane(ai) {
           if (b1 !== b0) { try { fs.writeFileSync(boardFile(), b1 + '\n'); status.log(jl(`    ${ai}'s board line marked done`)); } catch {} }
         }
         else {
+          // out of usage in a pool task: the line goes back to the pool for the next free seat (live.returnToPool)
+          if (turn?.limited) {
+            try {
+              const b0 = readBoard(), b1 = live.returnToPool(b0, ai);
+              if (b1 !== b0) {
+                fs.writeFileSync(boardFile(), b1 + '\n');
+                usageSeen[ai] = { ...(usageSeen[ai] || {}), go: false };   // the pool skips it until a check says otherwise
+                status.log(jl(`    ${ai} ran out of usage mid-task; its pool task goes back to the pool for the next free seat`));
+                live.append(S.dir, { ai: 'jam', state: 'takeover', summary: `${ai} ran out of usage; its pool task is open again for another seat` });
+                setImmediate(() => fillPool().catch(() => {}));
+              }
+            } catch {}
+          }
           try { const b0 = readBoard(), b1 = live.parkStopped(b0, ai); if (b1 !== b0) { fs.writeFileSync(boardFile(), b1 + '\n'); status.log(jl(`    ${ai}'s task is parked (hold); "go" resumes it`)); } } catch {}
           const board = readBoard(), waiting = [...live.waits(board, S.meta.members)].filter(([a, deps]) => deps.includes(ai) && !live.doneOnBoard(board, S.meta.members).has(ai)).map(([a]) => a);
           if (waiting.length) status.log(jl(`    ${ai} stopped without finishing; ${waiting.join(', ')} stay${waiting.length > 1 ? '' : 's'} held (a "| done" on its board line releases ${waiting.length > 1 ? 'them' : 'it'})`));
