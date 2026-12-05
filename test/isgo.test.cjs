@@ -12,8 +12,14 @@ const pick = name => src.split('\n').find(l => l.startsWith(`const ${name} = `))
 const isGo = new Function([pick('GO'), pick('isGo'), 'return isGo;'].join('\n'))();
 
 test('a message that opens with a go starts a go round at once', () => {
-  for (const t of ['go', 'okay go', 'go pool test 3', 'go test the pool', 'lets build it', 'do it, go', 'alright let\'s go', 'yeah do it', 'go if no other objections from other AIs are valid'])
+  for (const t of ['go', 'okay go', 'go!', 'go pool test 3', 'go test the pool', 'go and push', 'do it, go', 'alright let\'s go', 'yeah do it', 'ship it'])
     assert.strictEqual(isGo(t), true, t);
+});
+
+test('a go verb inside a longer message is the lead\'s call (claude2 review of 5c9e8a5)', () => {
+  for (const t of ['build me a plan for the throughput test', 'start thinking about unreal', 'do it later, first tell me', 'lets build it',
+    'go if no other objections from other AIs are valid', 'go, but first tell me'])
+    assert.strictEqual(isGo(t), false, t);
 });
 
 test('questions and chat never start one by themselves (the lead decides those)', () => {

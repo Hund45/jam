@@ -306,8 +306,11 @@ In the conversation:
 // build it / ship it / start (after filler like okay, yeah, alright, let's) and has no "?" starts a go round at once.
 // Everything else is a normal round, in which the lead decides from the context: it releases work by writing "| todo"
 // lines onto the board, and jam starts them while the lead's turn still runs (watchRelease). No verdict = nothing starts.
-const GO = /^((ok(ay)?|alright|yes|yep|yeah|sure|nice|good|cool|great|so|and|then|well)[\s,!.]*)*(let'?s\s+)?(go|build( it)?|do it|ship it|start)\b/i;
-const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && GO.test(t); };
+// Closed set, the WHOLE message (claude2 review of 5c9e8a5: "build me a plan…", "start thinking about…", "do it later,
+// first tell me" started rounds): go plus at most four plain words ("go pool test 3", "go and push"), or do it / ship it
+// alone ("do it, go"). Anything else, even with a go verb in it, goes to the lead.
+const GO = /^((ok(ay)?|alright|yes|yep|yeah|sure|nice|good|cool|great|so|and|then|well)[\s,!.]*)*(let'?s\s+)?(go(\s+[\w#'-]+){0,4}|(do it|ship it)([\s,!.]+go)?)[\s!.]*$/i;
+const isGo = text => { const t = text.trim(); return t.length < 160 && GO.test(t); };
 
 const GO_LINES = {
   'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | done when: <a result another AI can check, e.g. npm test passes and /hooks shows on> | todo" (your own line: "| doing"). The reviewer checks the work against done when. A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Use AFTER only when the task needs that result, and split per piece: in "codex: pickup" and "opencode: FX" that both need only your seam, both are "AFTER claude" and run in parallel, not one AFTER the other. Something only one AI can use at a time (one editor play session, one level save, one device) gets "| lock: <name>" before the state instead of an AFTER chain (e.g. "| lock: editor | todo"); jam runs one task per lock at a time. Work any free seat can do goes to the pool: "- any(strong): <task> | files: … | todo" (any, any(light), any(medium), any(strong)); jam hands it to the first free seat of at least that level, so you need not pick who. Name a task with "| id: <name>" and let another wait on exactly that task with "AFTER #<name>"; put "[jam #<name>]" in the first line of the commit message for that task, so its review checks the right done when. You take no pool work yourself while others are in the jam. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
@@ -809,7 +812,9 @@ function watchRelease(lead, ev, enqueue) {
       if (fresh.length) {
         clearInterval(t);
         if (work?.stopped) return;
-        const rest = S.meta.members.filter(a => a !== lead && live.hasTodo(board, a));
+        // only the owners of the lines just released (claude2 review: an old todo of another seat must not ride along)
+        const owners = new Set(fresh.map(l => (/^\s*-\s*\[?\s*(\w+)/.exec(l) || [])[1]?.toLowerCase()));
+        const rest = S.meta.members.filter(a => a !== lead && owners.has(a));
         const pool = fresh.some(l => /^\s*-\s*any\b/i.test(l));
         const r = newRound('go', ev.seq);
         r.releasedBy = lead; r.multi = true;
@@ -831,7 +836,6 @@ let goRound = null;
 // board and nobody ran it, because only go rounds did. Now the board drives the work, whatever the message was.
 function newRound(kind, seq) {
   if (pendingReview) setImmediate(() => runPendingReview('a new round starts'));   // a review never outlives its round
-  if (kind === 'go') snapTestBase();                                 // which tests fail before this round's commits
   if (goRound?.watch) clearInterval(goRound.watch);
   goRound = { kind, seq, starts: {}, ends: {}, finished: {}, held: new Set(), multi: false, checked: false };
   // A "| done" on the board releases waiting AIs at once, not only when a turn ends (2026-12-01: codex, AFTER
@@ -974,8 +978,10 @@ function resumeWaiting() {
   setImmediate(() => fillPool().catch(() => {}));
 }
 
-// Test baseline per project (review.newFailures): the failing test names of the latest run, taken when a go round
-// starts and after each review's run. A tree that was already red does not become an issue for the next author.
+// Test baseline per project (review.newFailures): the failing test names of the previous review's run, which always
+// tests committed code. A tree that was already red does not become an issue for the next author. No snapshot at go
+// start (claude2 review of 5c9e8a5): seats already edit by then, and a half-edited tree in the baseline would hide a
+// real regression; the first review of a project has no baseline, so every failure counts.
 const testBase = root => root && (S.meta.testBase || {})[root.toLowerCase()];
 function setTestBase(root, tests, at = Date.now()) {
   if (!root || !tests) return;
@@ -983,14 +989,6 @@ function setTestBase(root, tests, at = Date.now()) {
   if (cur && cur.at > at) return;                                    // a newer run already landed
   (S.meta.testBase ||= {})[root.toLowerCase()] = { at, failing: tests.ok ? [] : (tests.failing || []) };
   S.saveMeta();
-}
-let snapping = false;
-function snapTestBase() {
-  const root = S.project && S.project.root;
-  if (!root || snapping || !review.testCommand(root)) return;
-  snapping = true;
-  const at = Date.now();
-  review.runTests(root).then(t => setTestBase(root, t, at)).catch(() => {}).finally(() => { snapping = false; });
 }
 // One review per batch: the lead's turn ended with new commits -> the next seat in turn with usage left reviews them.
 // tried: reviewers that already failed on a usage limit for this batch (they are skipped; 2026-12-03 fallback).
