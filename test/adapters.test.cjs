@@ -133,6 +133,6 @@ require('node:test')('ensureSeat makes codex2 / gemini3 / opencode2 from their b
   assert.strictEqual(A.configModel('haiku2'), 'claude-haiku-5-5');
   assert.strictEqual(A.ensureSeat('gemini3'), true);
   assert.ok(A.AIS.gemini3.experimental);                                        // inherits the base seat's warning
-  for (const bad of ['codex1', 'codex0', 'nobody2', 'codex-2', 'codex_2', '']) assert.strictEqual(A.ensureSeat(bad), false, bad);
+  for (const bad of ['CLAUDE4', 'Codex2', 'codex1', 'codex0', 'nobody2', 'codex-2', 'codex_2', '']) assert.strictEqual(A.ensureSeat(bad), false, bad);
   assert.strictEqual(A.ensureSeat('claude'), true);
 });
