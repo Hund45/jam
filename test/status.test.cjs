@@ -108,3 +108,10 @@ test('prompts: long parked lines are cut to about 100 characters, the board file
   assert.ok(out.length < 120 && out.endsWith('… | hold'), out);
   assert.strictEqual(L.boardForPrompt('- codex: short | hold'), '- codex: short | hold');
 });
+
+test('prompts: "Claude 2" names claude2 (display name), not claude (claude2 review of 2c1665c)', () => {
+  const r = "I fixed Claude 2's issue in the pool. More text.\ndone: fixed it";
+  assert.strictEqual(L.condenseReply(r, 'claude2', 'log', 1200, 'Claude 2'), r);              // addressed to claude2: whole
+  assert.match(L.condenseReply(r, 'claude', 'log', 1200, 'Claude'), /\(full reply: log\)$/);   // not to claude: condensed
+  assert.strictEqual(L.condenseReply('Claude, check this.\ndone: x', 'claude', 'log', 1200, 'Claude'), 'Claude, check this.\ndone: x');
+});

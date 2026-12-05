@@ -419,7 +419,7 @@ function packetFor(ai, mode) {
   }
   // other seats' replies condensed (live.condenseReply); the user's messages, issues and jam events stay whole
   const log = path.join(S.dir, 'events.ndjson');
-  const short = rel.map(e => e.kind === 'reply' && e.ai !== ai && S.meta.members.includes(e.ai) ? { ...e, text: live.condenseReply(e.text, ai, log) } : e);
+  const short = rel.map(e => e.kind === 'reply' && e.ai !== ai && S.meta.members.includes(e.ai) ? { ...e, text: live.condenseReply(e.text, ai, log, 1200, meta(ai).name) } : e);
   return `${framing(ai, mode, !full)}\n${boardPart}${usageBlock(ai, mode)}${issueBlock(ai)}${testBlock(ai)}--- new in the jam since your last turn ---\n${convo(short)}\n--- end ---\n\nReply now to the user's latest message.`;
 }
 // A turn went through: remember what this seat has seen (rules, board), its context size, and its working state.
