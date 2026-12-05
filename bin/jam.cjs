@@ -63,7 +63,7 @@ const LABS = { plasmalab: { pref: 'vibeLab', names: ['', 'gas colours', 'per-ten
 const vibeEco = () => prefs.get().vibeClock !== 'smooth';   // eco (default): looks animate from jam's clock (~60 Hz redraws)
 status.eco = vibeEco();
 const labVariant = () => { const L = LABS[PRESETS[status.preset]]; return L ? prefs.get()[L.pref] || 1 : 1; };
-ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'bloomlab 1', 'bloomlab 2', 'bloomlab 3', 'bloomlab 4', 'bloomlab 5', 'next', 'eco', 'smooth', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/fresh': Object.keys(AIS), '/record': [], '/hooks': ['on', 'off', 'test'], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
+ui.setCommandHints({ '/vibe': [...PRESETS.filter(Boolean), 'plasmalab 1', 'plasmalab 2', 'plasmalab 3', 'alienlab 1', 'alienlab 2', 'alienlab 3', 'alienlab 4', 'alienlab 5', 'bloomlab 1', 'bloomlab 2', 'bloomlab 3', 'bloomlab 4', 'bloomlab 5', 'next', 'eco', 'smooth', 'on', 'off', 'device'], '/help': [], '/who': [], '/in': Object.keys(AIS), '/out': Object.keys(AIS), '/only': Object.keys(AIS), '/lead': Object.keys(AIS), '/worker': Object.keys(AIS), '/deep': [], '/debate': ['continue', 'recap'], '/tokens': [], '/fresh': Object.keys(AIS), '/record': [], '/hooks': ['on', 'off', 'test'], '/decide': [], '/brief': [], '/propose': [], '/color': ['user', ...Object.keys(AIS)], '/log': [], '/quit': [] });
 let S; // Session
 const handoff = require('../lib/handoff.cjs');
 const HANDOFF = handoff.handoffFile();     // a shared NOW.md with a Handoff log, if this machine keeps one
@@ -292,7 +292,7 @@ In the conversation:
   /decide <text>          record a decision (goes into brief.md, every AI sees it)
   /propose                lead AI suggests decisions; you pick which to accept
   /log                    live feed of every command, tool call and result in a pane on the right (again: close)
-  /brief                  show the brief · /fresh <ai> start a seat fresh · /tokens token use per AI · /record how real each model's issues were · /hooks on|off pre-push check (tests + open issues) for every AI · /help · /quit
+  /brief                  show the brief · /worker <ai> [off] quiet seat (named, tasked or go only) · /fresh <ai> start a seat fresh · /tokens token use per AI · /record how real each model's issues were · /hooks on|off pre-push check (tests + open issues) for every AI · /help · /quit
   /color codex #e8e8e8    pick an AI's colour (saved) · /color codex reset
   /vibe [on|off] [device] react to what your speakers play · /vibe device <input> picks an input (remembered; "speakers" resets)
   /vibe bloom|ripple|matrix|warp|shrooms|grid|dmt|acid|cubes|ayahuasca|wave|bounce|jelly|mescaline|glitch|eq|neon|ring|alien|plasma|plasmalab [1-3]|alienlab [1-5]|bloomlab [1-5]   pick the glow's look · /vibe next cycles (saved)
@@ -768,7 +768,7 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
         if (held.length) status.log(jl('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
         warnParked(board, held);
         for (const ai of rest) if (!held.includes(ai)) {
-          const b0 = readBoard(), owner = live.lockedBy(b0, S.meta.members, ai);   // one task per lock at a time
+          const b0 = readBoard(), owner = live.lockedBy(b0, S.meta.members, ai, seatBusy);   // one task per lock at a time
           if (owner) { goRound.held.add(ai); status.log(jl(`    ${ai} waits for the ${lockName(b0, ai)} lock (${owner} has it)`)); continue; }
           try { const b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}
           enqueue(ai, 'go-follow');
@@ -838,14 +838,25 @@ function warnParked(board, held) {
   for (const ai of held) for (const l of live.parkedBlockers(board, S.meta.members, ai))
     status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${ai} is blocked by an old parked line ("${l}"); go does not wake lines above the last done one: mark it "| done" or delete it`)}`);
 }
+const seatBusy = a => lane(a).busy || lane(a).pending.length > 0;
+// A "| doing" whose seat is idle (Ctrl-C, crash, hand edit) goes back to hold: it frees its lock and its followers.
+function parkStale(why) {
+  try {
+    const b0 = readBoard(), r = live.parkIdleDoing(b0, S.meta.members, why === 'start' ? () => false : seatBusy);
+    if (!r.ais.length) return;
+    fs.writeFileSync(boardFile(), r.board + NL);
+    status.log(jl(`    ${r.ais.join(', ')}: "| doing" without a running turn${why === 'start' ? ' (left from the last jam)' : ''} is parked (hold); go resumes it`));
+  } catch {}
+}
 function resumeWaiting() {
   if (!goRound || work?.stopped) return;
+  parkStale('resume');
   const board = readBoard();
   const ready = live.readyToResume(live.waits(board, S.meta.members), { ...goRound, boardDone: live.doneOnBoard(board, S.meta.members), board, members: S.meta.members },
     a => lane(a).busy || lane(a).pending.length > 0);
   for (const { ai, deps } of ready) {
     // Re-read per AI: one started above may just have taken the lock this one needs (its line is "| doing" now).
-    if (live.lockedBy(readBoard(), S.meta.members, ai)) { goRound.held.add(ai); continue; }
+    if (live.lockedBy(readBoard(), S.meta.members, ai, seatBusy)) { goRound.held.add(ai); continue; }
     // A dep released by its "| done" board line counts as finished now; its turn ending later is not a second
     // finish (2026-12-01: codex was released twice, once by claude's board line and again by claude's turn end).
     const now = Date.now();
@@ -1256,11 +1267,20 @@ async function handle(line) {
       case '/in': if (known(arg) && !S.meta.members.includes(arg)) setMembers([...S.meta.members, arg], `${arg} joined`); return true;
       case '/out': if (known(arg)) { if (S.meta.members.length === 1) console.log(dim('  last one in; use /only to swap.')); else setMembers(S.meta.members.filter(m => m !== arg), `${arg} left`); } return true;
       case '/only': if (known(arg)) setMembers([arg], `only ${arg}`); return true;
+      case '/worker': {                                             // quiet seat: answers only when named, tasked or go
+        const [w, onoff] = arg.split(/\s+/), ws = new Set(S.meta.workers || []);
+        if (!w) { console.log(dim(`  workers (quiet unless named, tasked or go): ${[...ws].join(', ') || 'none'} · /worker <ai> [on|off]`)); return true; }
+        if (!known(w)) return true;
+        if (onoff === 'off') ws.delete(w); else ws.add(w);
+        S.meta.workers = [...ws]; S.saveMeta();
+        console.log(dim(`  ${w} ${ws.has(w) ? 'is a worker now: quiet unless named, tasked or go' : 'answers every message again'}`));
+        return true;
+      }
       case '/lead': if (known(arg)) { if (!S.meta.members.includes(arg)) setMembers([...S.meta.members, arg], `${arg} joined`); S.meta.lead = arg; S.meta.leadByUser = true; S.saveMeta(); console.log(dim(`  lead: ${arg}`)); leadWarning(); } return true;
       case '/deep': if (!arg) console.log(dim('  /deep <question>')); else await deep(arg); return true;
       case '/debate': await debate(arg); return true;
       case '/fresh': {                                             // start seats fresh (suggested when their context grows)
-        const want = arg ? arg.split(/[s,]+/).filter(Boolean) : S.meta.members.filter(a => S.provider(a).offered);
+        const want = arg ? arg.split(/[\s,]+/).filter(Boolean) : S.meta.members.filter(a => S.provider(a).offered);
         if (!want.length) { console.log(dim('  /fresh <ai>: its next turn starts a fresh session (brief, board, recent messages + its state). Nothing suggested right now.')); return true; }
         for (const a of want) {
           if (!known(a)) continue;
@@ -1357,7 +1377,9 @@ async function handle(line) {
   pasted = [];
   // No @name: everyone in the jam, except pay-per-turn seats (copilot) unless the message names them, they hold an
   // open board task, lead, or it is a go; @claude / @codex for one, @all for really everyone.
-  const namedOnly = (process.env.JAM_NAMED_ONLY ?? 'copilot').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== 'off');
+  // Worker seats (/worker <ai>) are quiet the same way: a plain message costs each seat a whole CLI turn (system
+  // prompt + tools, ~15-20k tokens), so with many seats only the lead, named and tasked seats answer (2026-12-05).
+  const namedOnly = [...new Set([...(process.env.JAM_NAMED_ONLY ?? 'copilot').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== 'off'), ...(S.meta.workers || [])])];
   const all = live.answering(S.meta.members, { text, board: readBoard(), lead: S.meta.lead, go: isGo(text), namedOnly });
   const skipped = S.meta.members.filter(m => !all.includes(m));
   if (!targets.length && skipped.length) status.log(dim(`  ${skipped.join(', ')} sit${skipped.length > 1 ? '' : 's'} this one out (named or tasked only; @${skipped[0]} or @all to include)`));
@@ -1415,6 +1437,7 @@ async function start() {
     if (r.action === 'resume') S = last;
     else { prefs.set({ selection: r.keys }); S = Session.create(CWD, r.keys); }
   }
+  parkStale('start');                                         // no seat works yet: every doing line is a leftover
   handoffStart = handoff.snapshot(HANDOFF, readBoard());
   const exp = S.meta.members.filter(m => AIS[m].experimental);
   console.log(`\n  ${bold('jam')} ${dim('· full access · ' + S.meta.cwd)}`);

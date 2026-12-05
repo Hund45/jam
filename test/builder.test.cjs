@@ -177,3 +177,24 @@ test('out-of-order board: a dep written below its dependent still holds it until
   const d = b.replace('| doing', '| done');
   assert.deepStrictEqual(L.heldAtLaunch(L.waits(d, M), ['codex'], L.doneOnBoard(d, M), d, M), []);
 });
+
+// Stale doing (opencode review 42ef7ff): a "| doing" whose seat does not work holds no lock and is parked.
+test('a doing line of an idle seat holds no lock; parkIdleDoing parks only idle seats', () => {
+  const M = ['claude', 'codex', 'opencode', 'haiku'];
+  const b = ['- codex: pickup | lock: editor | doing', '- opencode: fx | lock: editor | todo', '- claude: plan | doing'].join('\n');
+  assert.strictEqual(L.lockedBy(b, M, 'opencode', a => a === 'codex'), 'codex');   // codex really works: held
+  assert.strictEqual(L.lockedBy(b, M, 'opencode', () => false), null);             // Ctrl-C leftover: free
+  const r = L.parkIdleDoing(b, M, a => a === 'claude');
+  assert.deepStrictEqual(r.ais, ['codex']);
+  assert.match(r.board, /codex: pickup \| lock: editor \| hold/);
+  assert.match(r.board, /claude: plan \| doing/);
+  assert.deepStrictEqual(L.parkIdleDoing(b, M).ais, ['codex', 'claude']);         // jam start: all are leftovers
+});
+
+test('worker seats sit out plain messages but answer when named, tasked, leading or on go', () => {
+  const M = ['claude', 'claude2', 'codex'], w = ['claude2', 'codex'];
+  const board = '- codex: AFTER claude, x | todo';
+  assert.deepStrictEqual(L.answering(M, { text: 'how did it go', board, lead: 'claude', namedOnly: w }), ['claude', 'codex']);
+  assert.deepStrictEqual(L.answering(M, { text: 'claude2 look', board: '', lead: 'claude', namedOnly: w }), ['claude', 'claude2']);
+  assert.deepStrictEqual(L.answering(M, { text: 'go', board: '', lead: 'claude', go: true, namedOnly: w }), M);
+});
