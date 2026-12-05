@@ -59,9 +59,9 @@ for (const eol of ['\n', '\r\n']) {
       const ecoPath = live[ecoCopy[1] === 'a' ? 0 : 1];
       assert.match(fs.readFileSync(ecoPath, 'utf8'), /^#define JAM_CLOCK 1\r?$/m, 'eco live shader uses jam clock');
       const smoothCopy = glow.reloadGlow(undefined, undefined, false).join('\n').match(/jam-glow\.live-([ab])\.hlsl/);
-      assert.ok(smoothCopy, 'smooth reload writes a live shader');
-      const smoothPath = live[smoothCopy[1] === 'a' ? 0 : 1];
-      assert.doesNotMatch(fs.readFileSync(smoothPath, 'utf8'), /^#define JAM_CLOCK\b/m, 'smooth live shader omits jam clock');
+      assert.ok(smoothCopy, 'reload writes a live shader');
+      // smooth is gone (2026-12-05): no live copy may read the terminal's Time, it redraws every tab at the monitor rate
+      assert.match(fs.readFileSync(live[smoothCopy[1] === 'a' ? 0 : 1], 'utf8'), /^#define JAM_CLOCK 1\r?$/m, 'eco=false still gets jam clock');
 
       glow.offGlow();
       const s1 = fs.readFileSync(f, 'utf8');

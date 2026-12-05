@@ -16,6 +16,12 @@ cbuffer PixelShaderSettings {
   float2 Resolution;
   float4 Background;
 };
+// Always jam's clock, never the terminal's Time (smooth mode removed 2026-12-05): a shader that reads Time makes
+// Windows Terminal redraw at the monitor rate in EVERY tab it is loaded in, even one that draws nothing (70% GPU on
+// a 2070 Super in a plain tab). Without it a tab redraws only when its content changes.
+#ifndef JAM_CLOCK
+#define JAM_CLOCK 1
+#endif
 #ifdef JAM_CLOCK
 // /vibe eco: the looks animate from jam's clock (3 cells in its data row) instead of the terminal's Time. A shader
 // that reads Time makes Windows Terminal redraw at the monitor rate (143 Hz); without it the terminal redraws only
