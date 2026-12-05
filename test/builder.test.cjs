@@ -252,3 +252,23 @@ test('hasDoing reads only the seat\'s own lines (live pool test: claude2 looked 
   assert.strictEqual(L.hasDoing(b, 'claude2'), true);
   assert.strictEqual(L.hasDoing('- opencode: review | doing', 'claude2'), false);
 });
+
+// Pool test follow-ups (2026-12-05).
+test('idReady: a seat waiting on AFTER #id becomes startable once the ids are done', () => {
+  const M = ['claude', 'claude2', 'haiku'];
+  const b = ['- claude (from any strong): A | id: pa | doing', '- claude2 (from any): B | id: pb | done', '- haiku: AFTER #pa and #pb, check | todo'].join('\n');
+  assert.strictEqual(L.idReady(b, M, 'haiku'), -1);
+  assert.strictEqual(L.idReady(b.replace('| doing', '| done'), M, 'haiku'), 2);
+  assert.strictEqual(L.idReady('- haiku: AFTER claude, x | todo\n- claude: y | done', M, 'haiku'), -1);   // name deps: readyToResume's job
+});
+
+test('taskGoal picks the task whose files the commits changed, not the last done line', () => {
+  const b = [
+    '- claude: jam fix | files: jam lib/live.cjs, bin/jam.cjs, test/* | done when: npm test passes | done',
+    '- claude: weapon seam v2 | files: BP_FirstPersonCharacter, JAM_CONTRACT.md | done when: PIE fires 10 shots | done',
+  ].join('\n');
+  assert.strictEqual(L.taskGoal(b, 'claude').doneWhen, 'PIE fires 10 shots');                  // old behaviour, no files
+  assert.strictEqual(L.taskGoal(b, 'claude', ['lib/live.cjs']).doneWhen, 'npm test passes');
+  assert.strictEqual(L.taskGoal(b, 'claude', ['test/builder.test.cjs']).doneWhen, 'npm test passes');   // dir/* matches
+  assert.strictEqual(L.taskGoal(b, 'claude', ['README.md']), null);                              // none matches: no goal
+});

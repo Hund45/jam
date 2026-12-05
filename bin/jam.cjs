@@ -900,6 +900,19 @@ function resumeWaiting() {
     lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
     runLane(ai);
   }
+  // A seat whose next task waits on "AFTER #id" is not in the AFTER-name map, so the pass above never wakes it
+  // (2026-12-05 pool test: haiku's "AFTER #pa and #pb" check sat idle after both were done). Start it here.
+  for (const ai of S.meta.members) {
+    if (seatBusy(ai) || work?.stopped) continue;
+    const b0 = readBoard();
+    if (live.idReady(b0, S.meta.members, ai) < 0 || live.lockedBy(b0, S.meta.members, ai, seatBusy)) continue;
+    goRound.held.delete(ai); goRound.starts[ai] = Date.now();
+    const ev = S.add({ kind: 'resume', ai, deps: [] });
+    try { const b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}
+    status.log(jl(`    the task ${ai} waited for is done; ${ai} picks up its task now`));
+    lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
+    runLane(ai);
+  }
   setImmediate(() => fillPool().catch(() => {}));
 }
 
@@ -936,7 +949,7 @@ async function autoReview(author, from, tried = [], tests = undefined) {
   }
   S.meta.reviewRot = pick.rot; S.saveMeta();
   let goal = null;
-  try { goal = live.taskGoal(readBoard(), author); } catch {}
+  try { goal = live.taskGoal(readBoard(), author, review.changedFiles(root, from, to)); } catch {}
   const text = review.reviewText({ author, reviewer: pick.ai, root, from, to, list, tests, goal });
   const ev = S.add({ kind: 'review', ai: pick.ai, author, text });
   status.log(jl(`    ${pick.ai} reviews ${author}'s ${list.length} new commit(s)`));
