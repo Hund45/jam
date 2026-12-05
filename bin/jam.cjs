@@ -22,6 +22,7 @@ const { rgb, dim, bold, md, Status } = ui;
 const { startAudio, DEFAULT_DEVICE } = require('../lib/audio.cjs');
 
 const args = process.argv.slice(2);
+if (args.includes('--glow-off')) { for (const l of require('../lib/glow.cjs').releaseGlow()) console.log('  ' + l); process.exit(0); }   // a plain tab stuck on the live shader
 if (args.includes('--reload-glow')) {   // the remembered look: after /vibe off the live copy has none (opencode review)
   const g = require('../lib/glow.cjs'), p = prefs.get(), id = g.PRESETS.indexOf(p.vibePreset);
   const lab = { plasmalab: p.vibeLab, alienlab: p.vibeAlienLab, bloomlab: p.vibeBloomLab }[p.vibePreset];
@@ -52,6 +53,13 @@ const RESUME_ID = (() => {
 function valueOf(flag) { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : null; }
 
 const status = new Status();
+// The shader path is global: a jam that died with vibe on (crash, killed) left the live shader in every tab. A fresh
+// jam starts idle, so the off copy goes in unless another running jam still has vibe on (glow.cjs releaseGlow).
+if (glowActive()) try { require('../lib/glow.cjs').releaseGlow(); } catch {}
+// Closing the tab (SIGHUP on Windows, ~5 s before the kill), /quit, Ctrl+C: the last jam with vibe on unloads the shader.
+let vibeHolding = false;
+process.on('exit', () => { if (vibeHolding) try { require('../lib/glow.cjs').releaseGlow(); } catch {} });
+for (const sig of ['SIGHUP', 'SIGTERM', 'SIGBREAK']) process.on(sig, () => process.exit(0));
 const history = [];
 let audioStop = null;
 let audioDevice = prefs.get().vibeDevice || DEFAULT_DEVICE;   // /vibe device <name> is remembered
@@ -400,6 +408,7 @@ function issueBlock(ai) {
 // The lead splits a go round: it sees who has usage left (last checks from usable()), so it does not hand work to an
 // AI at 3% (2026-12-03: Gemini was planned in while it was out until Tuesday).
 const usageSeen = {};
+const creditsSeen = {};   // per CLI: true = on paid credits, false = on the plan (only CLIs that have used credits)
 function usageBlock(ai, mode) {
   if (ai !== S.meta.lead || !String(mode || '').startsWith('go')) return '';
   const rows = S.meta.members.filter(a => usageSeen[a]).map(a => `${a} ${usageSeen[a].go ? 'ok' : 'OUT'}${usageSeen[a].line ? ` (${String(usageSeen[a].line).replace(/\s+/g, ' ').trim().slice(0, 80)})` : ''}`);
@@ -643,6 +652,14 @@ async function usable(ais) {
   const checks = await Promise.all(ais.map(async ai => [ai, await usageCheck(ai)]));
   for (const [ai, u] of checks) usageSeen[ai] = { go: u.go, line: u.line || '', at: Date.now() };
   for (const [ai, u] of checks) if (!u.go) status.log(`  ${rgb([230, 150, 70], '✗')} ${tag(ai)} ${rgb([230, 150, 70], 'is out of usage and will not answer')} ${dim(u.line ? '· ' + u.line : '')}`);
+  // Paid credits (usage.cjs credits <ai> on): say when a CLI moves from its plan onto credits and back, once per CLI.
+  for (const [ai, u] of checks) {
+    const cli = cliOf(ai), now = !!u.credits;
+    if (!u.go || creditsSeen[cli] === now || (creditsSeen[cli] === undefined && !now)) { if (u.go) creditsSeen[cli] = now; continue; }
+    creditsSeen[cli] = now;
+    status.log(now ? `  ${rgb([240, 200, 80], '$')} ${tag(ai)} ${rgb([240, 200, 80], 'plan limit reached: now using your paid credits')} ${dim('· ' + u.line.replace(/^on credits · /, ''))}`
+      : `  ${rgb([120, 200, 120], '✓')} ${tag(ai)} ${rgb([120, 200, 120], 'back on your plan (free within the subscription)')} ${dim('· ' + u.line.replace(/^on plan · /, ''))}`);
+  }
   return checks.filter(([, u]) => u.go).map(([ai]) => ai);
 }
 
@@ -1395,7 +1412,7 @@ async function handle(line) {
         if (first === 'eco' || first === 'smooth') {
           prefs.set({ vibeClock: first });
           status.eco = first === 'eco';
-          if (glowActive()) try { require('../lib/glow.cjs').reloadGlow(status.preset, labVariant(), status.eco); } catch {}
+          if (audioStop && glowActive()) try { require('../lib/glow.cjs').reloadGlow(status.preset, labVariant(), status.eco); } catch {}   // off: the next /vibe on loads it
           if (audioStop) status.setVibeEnabled(true);                // restart the tick at the new rate
           status.log(dim(`  vibe ${first}: ${status.eco ? "the glow moves with jam's clock (~60 Hz, much less GPU)" : 'the glow moves at the monitor rate (smoothest, more GPU)'}${audioStop ? '' : ' · saved, starts with /vibe on'}`));
           return true;
@@ -1420,14 +1437,16 @@ async function handle(line) {
           if (status.setGlow) status.setGlow(false);
           if (glowActive()) {
             status.log(markerLine('off'));   // tells the shader: no ambient glow below this point
-            try { require('../lib/glow.cjs').offGlow(); } catch {}   // and unloads it: off costs (almost) no GPU
+            try { require('../lib/glow.cjs').releaseGlow(); } catch {}   // and unloads it (unless another jam vibes): off costs (almost) no GPU
           }
+          vibeHolding = false;
           status.log(dim('  vibe off'));
           return true;
         }
         if (audioStop) audioStop();
         if (status.vibe) status.setVibeEnabled(false);
         const glow = glowActive();                                  // inside the Windows Terminal jam profile: shader glow
+        if (glow) { require('../lib/glow.cjs').vibeHeld(true); vibeHolding = true; }
         if (glow) try { const g = require('../lib/glow.cjs'); if (g.glowStale() || g.livePreset() !== status.preset || g.liveEco() !== vibeEco()) g.reloadGlow(status.preset, labVariant(), vibeEco()); } catch {}   // pick up shader edits; the off copy has no LAB_VARIANT, so pass the chosen one (opencode review)
         status.log(dim(`  vibe on · ${deviceLabel(audioDevice)}${glow ? ' · shader glow' : ' · meter (for the glow: jam --setup-glow, then open the jam tab)'}`));
         status.setVibeEnabled(true);

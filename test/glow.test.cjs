@@ -43,6 +43,9 @@ for (const eol of ['\n', '\r\n']) {
   assert.ok(s.includes(JSON.stringify(start).slice(1, -1)), 'custom start folder kept');
   assert.ok(fs.existsSync(start), 'start folder created');
   assert.ok(/"defaults"[\s\S]*pixelShaderPath[\s\S]*"list"/.test(s), '--all-tabs puts the shader in the defaults');
+  const idlePaths = fs.readFileSync(f, 'utf8').match(/"experimental\.pixelShaderPath":\s*"[^"]+"/g) || [];
+  assert.ok(idlePaths.length >= 2, 'setup leaves both jam shader paths on the idle copy');
+  assert.ok(idlePaths.every(p => p.includes('jam-glow.live-')), 'setup does not point a new tab at the full shader');
   if (eol === '\r\n') assert.ok(!/[^\r]\n/.test(s), 'line endings stay CRLF');
 
   // /vibe off (opencode review): every jam shader path (defaults AND the jam profile) moves to the off copy; the JSON
