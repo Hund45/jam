@@ -272,3 +272,11 @@ test('taskGoal picks the task whose files the commits changed, not the last done
   assert.strictEqual(L.taskGoal(b, 'claude', ['test/builder.test.cjs']).doneWhen, 'npm test passes');   // dir/* matches
   assert.strictEqual(L.taskGoal(b, 'claude', ['README.md']), null);                              // none matches: no goal
 });
+
+test('taskGoal file match: dir/* needs whole segments; bare Unreal asset names match their .uasset (claude2 review)', () => {
+  const b = '- claude: jam | files: test/* | done when: tests | done\n- claude: seam | files: BP_FirstPersonCharacter, JAM_CONTRACT.md | done when: PIE | done';
+  assert.strictEqual(L.taskGoal(b, 'claude', ['contest/x.js']), null);
+  assert.strictEqual(L.taskGoal(b, 'claude', ['src/latest/x.js']), null);
+  assert.strictEqual(L.taskGoal(b, 'claude', ['test/a.test.cjs']).doneWhen, 'tests');
+  assert.strictEqual(L.taskGoal(b, 'claude', ['Content/FirstPerson/Blueprints/BP_FirstPersonCharacter.uasset']).doneWhen, 'PIE');
+});
