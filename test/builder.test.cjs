@@ -71,6 +71,24 @@ test('readyToResume with the board: a dep with a pending task holds, a review lo
   assert.deepStrictEqual(L.readyToResume(L.waits(loop, members), r2).map(x => x.ai), ['codex'], 'claude\'s review waiting on codex does not hold codex');
 });
 
+test('chain with a later check by the first AI: a waiting dep is still pending, at launch and on resume (Unreal 2026-12-05)', () => {
+  const m = ['claude', 'codex', 'opencode', 'haiku'];
+  const b = ['- opencode: HUD | files: UI | done',
+    '- haiku: AFTER opencode, PIE test | files: none | todo',
+    '- claude: AFTER haiku, weapon seam | files: BP | doing',
+    '- codex: AFTER claude, pickup | files: Pickups | todo',
+    '- opencode: AFTER codex, impact FX | files: FX | todo',
+    '- haiku: AFTER opencode, check v2 | files: none | todo'].join('\n');
+  const W = L.waits(b, m);
+  assert.deepStrictEqual(L.heldAtLaunch(W, ['codex', 'opencode'], L.doneOnBoard(b, m), b, m), ['codex', 'opencode'],
+    'opencode waits: codex has not built its pickup yet');
+  const r = { finished: { codex: 2 }, ends: { codex: 2, opencode: 1 }, starts: { codex: 1, opencode: 1 }, held: new Set(), board: b, members: m };
+  assert.deepStrictEqual(L.readyToResume(W, r, a => a === 'claude'), [], 'a "waiting" turn of codex does not release opencode');
+  const b2 = b.replace('weapon seam | files: BP | doing', 'weapon seam | files: BP | done').replace('PIE test | files: none | todo', 'PIE test | files: none | done');
+  const r2 = { finished: { claude: 3 }, ends: {}, starts: {}, held: new Set(['codex', 'opencode']), board: b2, members: m };
+  assert.deepStrictEqual(L.readyToResume(L.waits(b2, m), r2).map(x => x.ai), ['codex'], 'claude done: codex goes, opencode still waits');
+});
+
 test('readyToResume: a dep that is still running is not done', () => {
   const r = { finished: { codex: 1 }, ends: { codex: 1 }, starts: {}, held: new Set(['copilot']), boardDone: new Set(['codex']) };
   assert.deepStrictEqual(L.readyToResume(new Map([['copilot', ['codex']]]), r, a => a === 'codex'), []);

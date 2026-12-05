@@ -763,7 +763,7 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
         if (!ok) status.log(jl(`    no board update from ${lead} after 90 s; starting ${rest.join(', ')} anyway`));
         // AFTER tasks whose deps are not done yet are held, not started: no wasted "waiting" turn
         const board = readBoard(), W = live.waits(board, S.meta.members);
-        const held = live.heldAtLaunch(W, rest, live.doneOnBoard(board, S.meta.members));
+        const held = live.heldAtLaunch(W, rest, live.doneOnBoard(board, S.meta.members), board, S.meta.members);
         for (const ai of held) goRound.held.add(ai);
         if (held.length) status.log(jl('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
         for (const ai of rest) if (!held.includes(ai)) { try { const b0 = readBoard(), b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {} enqueue(ai, 'go-follow'); }
