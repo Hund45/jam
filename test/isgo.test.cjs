@@ -30,5 +30,6 @@ test('questions and chat never start one by themselves (the lead decides those)'
 
 test('the lead gets the decide rule in normal rounds', () => {
   assert.ok(/const LEAD_DECIDES = /.test(src));
-  assert.ok(/mode === 'parallel' && S\.meta\.members\.length > 1 \? \(ai === S\.meta\.lead \? LEAD_DECIDES/.test(src));
+  assert.ok(/\(mode === 'parallel' \|\| \(mode === 'quick' && ai === S\.meta\.lead\)\) \? \(ai === S\.meta\.lead \? LEAD_DECIDES/.test(src));   // also when the message goes to the lead alone
+  assert.ok(/\(mode === 'parallel' \|\| mode === 'quick'\) && targets\.includes\(S\.meta\.lead\).*watchRelease/.test(src));   // and jam watches its release
 });
