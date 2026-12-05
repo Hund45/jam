@@ -18,7 +18,7 @@ test('a message that opens with a go starts a go round at once', () => {
 
 test('a go verb inside a longer message is the lead\'s call (claude2 review of 5c9e8a5)', () => {
   for (const t of ['build me a plan for the throughput test', 'start thinking about unreal', 'do it later, first tell me', 'lets build it',
-    'go if no other objections from other AIs are valid', 'go, but first tell me'])
+    'go if no other objections from other AIs are valid', 'go if no objections', 'go unless haiku objects', 'go after the review', 'go, but first tell me'])
     assert.strictEqual(isGo(t), false, t);
 });
 

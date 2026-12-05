@@ -51,9 +51,14 @@ Multi-line paste works. Every answer shows the model and its token count.
 
 Each jam has a session folder (`~/.jam/sessions/<id>/`) with three shared files:
 
-- **`board.md`: who does what.** After a short `go`, the lead writes the split first, one line per task
-  (`- codex: <task> | files: … | doing`), and the others start once it is there. jam warns when an AI edits a file
-  the board gives to someone else.
+- **`board.md`: who does what.** No magic words: the lead reads your message in context and decides whether you
+  want work started ("how did it go" is a question, "sounds good, push and go" starts work). To start, it writes the
+  split onto the board, one line per task (`- codex: <task> | files: … | todo`), and jam starts each seat as soon
+  as its line appears. A bare `go` (or `go <a few words>`, `do it`, `ship it`) starts at once without waiting for the
+  lead. Lines can wait on each other (`AFTER codex`, `AFTER #id`), share one resource (`| lock: editor`), or go to a
+  pool any free seat of the right level takes (`- any(strong): …`), so several seats, even of the same model
+  (`/in claude2`), work in parallel. After each round jam prints one status line from the board: what runs, what
+  waits, what is on hold. jam warns when an AI edits a file the board gives to someone else.
 - **`live.md`: what is happening right now.** One line per step of every AI: start, status lines, files it starts
   writing, and its `done:` line. On long tasks the AIs read it between steps and build on what the others finished.
 - **`brief.md`: what you decided** (`/decide`, `/propose`). Only you put things here.

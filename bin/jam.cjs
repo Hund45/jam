@@ -309,7 +309,7 @@ In the conversation:
 // Closed set, the WHOLE message (claude2 review of 5c9e8a5: "build me a plan…", "start thinking about…", "do it later,
 // first tell me" started rounds): go plus at most four plain words ("go pool test 3", "go and push"), or do it / ship it
 // alone ("do it, go"). Anything else, even with a go verb in it, goes to the lead.
-const GO = /^((ok(ay)?|alright|yes|yep|yeah|sure|nice|good|cool|great|so|and|then|well)[\s,!.]*)*(let'?s\s+)?(go(\s+[\w#'-]+){0,4}|(do it|ship it)([\s,!.]+go)?)[\s!.]*$/i;
+const GO = /^((ok(ay)?|alright|yes|yep|yeah|sure|nice|good|cool|great|so|and|then|well)[\s,!.]*)*(let'?s\s+)?(go(\s+(?!(?:if|unless|when|after|once|later|but|first|before)\b)[\w#'-]+){0,4}|(do it|ship it)([\s,!.]+go)?)[\s!.]*$/i;
 const isGo = text => { const t = text.trim(); return t.length < 160 && GO.test(t); };
 
 const GO_LINES = {
