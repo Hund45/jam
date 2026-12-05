@@ -313,7 +313,7 @@ const GO = /^((ok(ay)?|alright|yes|yep|yeah|sure|nice|good|cool|great|so|and|the
 const isGo = text => { const t = text.trim(); return t.length < 160 && GO.test(t); };
 
 const GO_LINES = {
-  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | done when: <a result another AI can check, e.g. npm test passes and /hooks shows on> | todo" (your own line: "| doing"). The reviewer checks the work against done when. A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Use AFTER only when the task needs that result, and split per piece: in "codex: pickup" and "opencode: FX" that both need only your seam, both are "AFTER claude" and run in parallel, not one AFTER the other. Something only one AI can use at a time (one editor play session, one level save, one device) gets "| lock: <name>" before the state instead of an AFTER chain (e.g. "| lock: editor | todo"); jam runs one task per lock at a time. Work any free seat can do goes to the pool: "- any(strong): <task> | files: … | todo" (any, any(light), any(medium), any(strong)); jam hands it to the first free seat of at least that level, so you need not pick who. Name a task with "| id: <name>" and let another wait on exactly that task with "AFTER #<name>"; put "[jam #<name>]" in the first line of the commit message for that task, so its review checks the right done when. You take no pool work yourself while others are in the jam. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
+  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | done when: <a result another AI can check, e.g. npm test passes and /hooks shows on> | todo" (your own line: "| doing"). The reviewer checks the work against done when. A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Use AFTER only when the task needs that result, and split per piece: in "codex: pickup" and "opencode: FX" that both need only your seam, both are "AFTER claude" and run in parallel, not one AFTER the other. Something only one AI can use at a time (one editor play session, one level save, one device) gets "| lock: <name>" before the state instead of an AFTER chain (e.g. "| lock: editor | todo"); jam runs one task per lock at a time. Work any free seat can do goes to the pool: "- any(strong): <task> | files: … | todo" (any, any(light), any(medium), any(strong)); jam hands it to the first free seat of at least that level, so you need not pick who. Name a task with "| id: <name>" and let another wait on exactly that task with "AFTER #<name>"; put "[jam #<name>]" in the first line of the commit message for that task, so its review checks the right done when; use a name no board line carries yet. Do not wait or poll for the others inside your turn: jam gives you one check turn once the round is done. You take no pool work yourself while others are in the jam. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
   'go-follow': '\nThe user said go. The lead has written the split onto the jam board (below). Do only the tasks the board gives you, and do not edit files the board gives to another AI. If the board gives you nothing, say so in one line and stop. If your task waits on another AI ("AFTER ...") that has not written its done line in the live notes yet, do not poll, sleep or wait: say in one line what you wait for and end your turn; jam starts you again when it is done. End your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
   go: '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Keep the jam board (below) current and stay in the files it gives you. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
 };
@@ -342,7 +342,7 @@ function framingMode(ai, mode) {
   return `${GO_LINES[mode] || ''}${mode !== 'quick' && !mode.startsWith('go') ?'\nOther AIs are answering at the same time: discuss and plan, but do not edit files in this round unless the user explicitly asks you to.' + live.oneBuilderLine(ai, roundBuilder()) + ' Answer from the conversation, board and live notes; read files only to check something nobody has reported yet (every tool call re-sends your whole context).' + (S.meta.members.length > 1 ? ' Add what the others are likely to miss (a disagreement, a correction, a risk, a fact); if you would only agree with or repeat the conversation, reply with just: pass. If you are not the lead, keep it to three short lines unless the user asks you for more.' : '') : ''}${mode === 'blind' ? '\nThis is a BLIND round: the other AIs answer the same question independently right now, and you will see their answers afterwards.' : ''}${S.meta.members.length > 1 && (mode === 'parallel' || (mode === 'quick' && ai === S.meta.lead)) ? (ai === S.meta.lead ? LEAD_DECIDES : '\nOnly the lead starts work: never switch board lines to "| todo" yourself.') : ''}`;
 }
 // The lead's verdict on a normal round (see GO above): read from the context, released through the board.
-const LEAD_DECIDES = '\nYou, the lead, decide from the context whether the user wants work started now, not from keywords ("how did it go" is a question; "push and go" or "sounds good, do it" start work). If yes: write the split onto the board as in a go round (the approved "| hold" lines become "| todo", one line per AI, your own "| doing"); jam starts the others\' new todo lines as soon as they appear, then do your own part and end your line "| done". If not, change no board state. If you cannot tell, ask the user in one line.';
+const LEAD_DECIDES = '\nYou, the lead, decide from the context whether the user wants work started now, not from keywords ("how did it go" is a question; "push and go" or "sounds good, do it" start work). If yes: write the split onto the board as in a go round (the approved "| hold" lines become "| todo", one line per AI, your own "| doing"); jam starts the others\' new todo lines as soon as they appear, then do your own part and end your line "| done". Never wait or poll for the others inside your turn: end it; jam gives you one check turn once the round\'s tasks are done, and you verify or measure there. A new "| id:" must not be on the board yet. If not, change no board state. If you cannot tell, ask the user in one line.';
 function framingRules(ai, mode) {
   const others = S.meta.members.filter(m => m !== ai).map(m => meta(m).name).join(', ') || 'nobody else yet';
   return `[jam] You are ${meta(ai).name} in a jam: one shared terminal conversation between the user and several AIs (also in: ${others}).
@@ -417,7 +417,10 @@ function packetFor(ai, mode) {
     const state = p.handoff ? `--- your own state before this fresh session (your earlier session ended to save tokens) ---\n${p.handoff}\n` : '';
     return `${framing(ai, mode)}\n--- brief ---\n${S.brief()}\n${board}${state}${usageBlock(ai, mode)}${issueBlock(ai)}${testBlock(ai)}--- conversation so far ---\n${convo(recent)}\n--- end ---\n\nReply now to the user's latest message.`;
   }
-  return `${framing(ai, mode, !full)}\n${boardPart}${usageBlock(ai, mode)}${issueBlock(ai)}${testBlock(ai)}--- new in the jam since your last turn ---\n${convo(rel)}\n--- end ---\n\nReply now to the user's latest message.`;
+  // other seats' replies condensed (live.condenseReply); the user's messages, issues and jam events stay whole
+  const log = path.join(S.dir, 'events.ndjson');
+  const short = rel.map(e => e.kind === 'reply' && e.ai !== ai && S.meta.members.includes(e.ai) ? { ...e, text: live.condenseReply(e.text, ai, log) } : e);
+  return `${framing(ai, mode, !full)}\n${boardPart}${usageBlock(ai, mode)}${issueBlock(ai)}${testBlock(ai)}--- new in the jam since your last turn ---\n${convo(short)}\n--- end ---\n\nReply now to the user's latest message.`;
 }
 // A turn went through: remember what this seat has seen (rules, board), its context size, and its working state.
 function sentPacket(ai, r) {
@@ -438,15 +441,17 @@ function startFresh(ai, why) {
 }
 // End of a turn: suggest /fresh when one model call of this seat reads CTX_OFFER+ and nothing of it is open;
 // past CTX_AUTO reset it right away (same blockers).
-function considerFresh(ai) {
+// taskDone: the turn just finished a board task. Then a seat above CTX_TASK starts fresh too, and a running go round
+// does not block it (it blocked every reset during chains): its task is done, the others' state is on the board.
+function considerFresh(ai, taskDone = false) {
   const p = S.provider(ai);
-  const auto = live.autoFresh(p.ctx);
+  const auto = live.autoFresh(p.ctx) || (taskDone && (p.ctx || 0) >= live.CTX_TASK);
   if (!p.sessionId || (!auto && !live.offerFresh(p.ctx, p.offered))) return;
-  const block = live.freshBlocker({ board: readBoard(), members: S.meta.members, ai, openIssues: Object.values(openFor(ai)).reduce((a, b) => a + b, 0), goRound: !!goRound });
+  const block = live.freshBlocker({ board: readBoard(), members: S.meta.members, ai, openIssues: Object.values(openFor(ai)).reduce((a, b) => a + b, 0), goRound: !!goRound && !taskDone });
   if (block) return;                                            // asked again at a later turn end
   const st = p.lastState || '';
   if (st.startsWith('INCOMPLETE')) return;                      // unfinished work stays in its session (codex review)
-  if (auto) { startFresh(ai, `reads ${fmtK(p.ctx)} context per model call (auto reset at ${fmtK(live.CTX_AUTO)})`); return; }
+  if (auto) { startFresh(ai, `reads ${fmtK(p.ctx)} context per model call (auto reset at ${fmtK(taskDone ? live.CTX_TASK : live.CTX_AUTO)}${taskDone ? ' after a finished task' : ''})`); return; }
   p.offered = p.ctx; S.saveMeta();
   status.log(jl(`    ${ai} reads ${fmtK(p.ctx)} context per model call (every tool call re-reads it). /fresh ${ai} starts it fresh with the brief, board, recent messages + its state:`));
   status.log(dim(`      ${st.slice(0, 220) || '(no state line)'}`) + '');
@@ -787,9 +792,17 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
   if ((mode === 'parallel' || mode === 'quick') && targets.includes(S.meta.lead) && S.meta.members.length > 1) watchRelease(S.meta.lead, ev, enqueue);
 }
 // Start the others' board tasks once the lead's split is there (go round, or the lead's release in a normal round).
+const dupWarned = new Set();
 function launchRest(rest, enqueue) {
   // AFTER tasks whose deps are not done yet are held, not started: no wasted "waiting" turn
   const board = readBoard(), W = live.waits(board, S.meta.members);
+  // A reused "| id:" never counts as done (live.idsDone); tell the lead once so it renames the new line.
+  const open = live.boardLines(board).filter(b => b.state !== 'done').map(b => b.text);
+  const matters = id => open.some(l => live.idDeps(l).includes(id) || live.idOf(l) === id);   // old finished duplicates are harmless
+  for (const id of live.dupIds(board)) if (matters(id) && !dupWarned.has(id)) {
+    dupWarned.add(id);
+    live.append(S.dir, { ai: 'jam', state: `issue → ${S.meta.lead}`, summary: `#${id} is on more than one board line, so "AFTER #${id}" never counts as done; give the new line an id no other line has` });
+  }
   const held = live.heldAtLaunch(W, rest, live.doneOnBoard(board, S.meta.members), board, S.meta.members);
   for (const ai of held) goRound.held.add(ai);
   if (held.length) status.log(jl('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
@@ -880,8 +893,13 @@ function finalCheck() {
   if (!r || !r.multi || r.checked || work?.stopped || !lead || !S.meta.members.includes(lead)) return;
   if (S.meta.members.some(m => lane(m).busy || lane(m).pending.length > 0)) return;
   const board = readBoard();
-  if (live.waits(board, S.meta.members).size) return;            // tasks still waiting on someone
-  if (/\|\s*hold\s*$/im.test(board)) return;                      // parked tasks are not finished (2026-12-04: a board of holds triggered the check)
+  // Finished = nothing of the round can still run: no "| doing", no seat with a ready line, no open pool line.
+  // Parked lines and old todos waiting on parked work do not count (opencode, 2026-12-05: four parked Unreal lines
+  // kept this check from ever firing, so "end your turn, jam reports back" was a dead end). Something must have run
+  // in this round (2026-12-04: a board of holds alone triggered the check).
+  if (!Object.keys(r.starts).length) return;
+  if (live.boardLines(board).some(b => b.state === 'doing')) return;
+  if (S.meta.members.some(a => live.nextTask(board, a, S.meta.members) >= 0) || poolOpen(board)) return;
   r.checked = true;
   const ev = S.add({ kind: 'check', ai: lead });
   status.log(jl(`    every task on the board is done; ${lead} checks the whole`));
@@ -1128,7 +1146,7 @@ async function runLane(ai) {
         }
       }
       if (!goTurn) boardHandover(ai, live.finishedTurn(turn));
-      if (turn && turn.ok) considerFresh(ai);
+      if (turn && turn.ok) considerFresh(ai, !!goTurn && ai !== S.meta.lead && live.finishedTurn(turn));   // the lead keeps the plan
       if (goRound) setImmediate(resumeWaiting);   // after EVERY turn: a held AI that answered a plain message meanwhile still gets its task
     }
   } finally {

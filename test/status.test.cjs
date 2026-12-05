@@ -79,3 +79,32 @@ test('a seat whose only open line still waits has no ready task, so the pool may
   assert.strictEqual(L.hasTodo(b, 'claude2'), true);                 // the old check: not free
   assert.strictEqual(L.nextTask(b, 'claude2', M), -1);               // the new check: nothing ready, free for the pool
 });
+
+test('a reused id never counts as done, so AFTER #id waits instead of starting at once (mixed run)', () => {
+  const b = [
+    '- opencode: old pool task | files: a | id: pa | done',
+    '- claude2: old pool task | files: b | id: pb | done',
+    '- opencode: new task E | files: c | id: pa | doing',
+    '- claude2: new task F | files: d | id: pb | doing',
+    '- haiku (light model): AFTER #pa and #pb, check | files: none | todo',
+  ].join('\n');
+  assert.strictEqual(L.nextTask(b, 'haiku', M), -1);
+  assert.deepStrictEqual(L.dupIds(b).sort(), ['pa', 'pb']);
+  const fresh = b.replace(/id: pa \| doing/, 'id: pa2 | done').replace(/id: pb \| doing/, 'id: pb2 | done').replace('#pa and #pb', '#pa2 and #pb2');
+  assert.ok(L.nextTask(fresh, 'haiku', M) >= 0);                 // unique ids, both done: it starts
+});
+
+test('prompts: a task report from another seat shrinks to its first sentence and done line; discussion stays whole', () => {
+  const r = L.condenseReply('Task D is done: semver works. More detail here.\n\ndone: task D, 15/15 pass', 'opencode', 'log');
+  assert.strictEqual(r, 'Task D is done: semver works. … done: task D, 15/15 pass (full reply: log)');
+  assert.strictEqual(L.condenseReply('claude should fix x.\ndone: y', 'claude', 'log'), 'claude should fix x.\ndone: y');   // names the reader: whole
+  assert.strictEqual(L.condenseReply('I disagree, because…', 'haiku', 'log'), 'I disagree, because…');
+  assert.match(L.condenseReply('a'.repeat(1300), 'haiku', 'log'), /… \(rest: log\)$/);
+});
+
+test('prompts: long parked lines are cut to about 100 characters, the board file keeps them whole', () => {
+  const long = '- codex: ' + 'x'.repeat(200) + ' | files: a | hold';
+  const out = L.boardForPrompt(long);
+  assert.ok(out.length < 120 && out.endsWith('… | hold'), out);
+  assert.strictEqual(L.boardForPrompt('- codex: short | hold'), '- codex: short | hold');
+});
