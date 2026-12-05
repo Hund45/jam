@@ -311,7 +311,7 @@ const GO_END = /(?<!\b(?:the|a|my|your|give|say|said)\s+["']?)\bgo[!.\s"']*$/i;
 const isGo = text => { const t = text.trim(); return t.length < 160 && !t.includes('?') && (GO.test(t) || GO_END.test(t)); };
 
 const GO_LINES = {
-  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | done when: <a result another AI can check, e.g. npm test passes and /hooks shows on> | todo" (your own line: "| doing"). The reviewer checks the work against done when. A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
+  'go-lead': '\nThe user said go, and you start first. Before editing anything, write the split of the agreed work into the jam board file (path in the board section below; create it if missing), one line per task: "- <ai>: <task> | files: <the files> | done when: <a result another AI can check, e.g. npm test passes and /hooks shows on> | todo" (your own line: "| doing"). The reviewer checks the work against done when. A task that needs the finished work of another AI starts with "AFTER <ai>" (e.g. "- codex: AFTER claude and gemini, review the diff | files: none | todo"); jam starts that AI again once they are done. Use AFTER only when the task needs that result, and split per piece: in "codex: pickup" and "opencode: FX" that both need only your seam, both are "AFTER claude" and run in parallel, not one AFTER the other. Something only one AI can use at a time (one editor play session, one level save, one device) gets "| lock: <name>" before the state instead of an AFTER chain (e.g. "| lock: editor | todo"); jam runs one task per lock at a time. Give every AI in the jam its part (or say it has none). The other AIs start as soon as the board changes. Then do your own part without asking again, and end your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
   'go-follow': '\nThe user said go. The lead has written the split onto the jam board (below). Do only the tasks the board gives you, and do not edit files the board gives to another AI. If the board gives you nothing, say so in one line and stop. If your task waits on another AI ("AFTER ...") that has not written its done line in the live notes yet, do not poll, sleep or wait: say in one line what you wait for and end your turn; jam starts you again when it is done. End your line with "| done" when finished. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
   go: '\nThe user said go: start your agreed part of the work now, without asking for confirmation again. Keep the jam board (below) current and stay in the files it gives you. Finish your answer with one line "done: <what you finished> (<files>)"; jam puts it into the live notes for the others.',
 };
@@ -680,7 +680,7 @@ function workEnd() {
 const boardFile = () => path.join(S.dir, 'board.md');
 const readBoard = () => { try { return fs.readFileSync(boardFile(), 'utf8').trim(); } catch { return ''; } };
 const boardMtime = () => { try { return fs.statSync(boardFile()).mtimeMs; } catch { return 0; } };
-const BOARD_STATES = 'line ends: todo = ready, jam starts it once its AFTER deps are done; hold = parked, starts only when the user says go (use it for resets and for plans the user has not approved); doing = jam writes it when the AI starts; done = finished, releases the next';
+const BOARD_STATES = 'line ends: todo = ready, jam starts it once its AFTER deps are done; hold = parked, starts only when the user says go (use it for resets and for plans the user has not approved); doing = jam writes it when the AI starts; done = finished, releases the next; "| lock: <name>" before the state = one task per lock at a time';
 const boardBlock = () => { const b = live.boardForPrompt(readBoard()); return `--- board (${boardFile()}; ${BOARD_STATES}) ---\n${b || '(empty)'}\n`; };
 const warned = new Set();
 function watchWrite(ai, text) {                                    // returns the written file (for live.md), or null
@@ -766,7 +766,13 @@ async function quick(targets, text, { think = false, images = [] } = {}) {
         const held = live.heldAtLaunch(W, rest, live.doneOnBoard(board, S.meta.members), board, S.meta.members);
         for (const ai of held) goRound.held.add(ai);
         if (held.length) status.log(jl('    ' + held.map(a => a + ' waits for ' + W.get(a).join(' and ')).join('; ') + '; jam starts it once that is done'));
-        for (const ai of rest) if (!held.includes(ai)) { try { const b0 = readBoard(), b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {} enqueue(ai, 'go-follow'); }
+        warnParked(board, held);
+        for (const ai of rest) if (!held.includes(ai)) {
+          const b0 = readBoard(), owner = live.lockedBy(b0, S.meta.members, ai);   // one task per lock at a time
+          if (owner) { goRound.held.add(ai); status.log(jl(`    ${ai} waits for the ${lockName(b0, ai)} lock (${owner} has it)`)); continue; }
+          try { const b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}
+          enqueue(ai, 'go-follow');
+        }
       });
       goRound.multi = true;                                          // several AIs share the work: final check at the end
     }
@@ -825,12 +831,21 @@ function finalCheck() {
   lane(lead).pending.push({ ev, text: 'check', think: false, images: [], mode: 'quick' });
   runLane(lead);
 }
+// The lock a held AI's next task waits for (for the log line).
+const NL = String.fromCharCode(10), lockName = (board, ai) => { const i = live.nextTask(board, ai, S.meta.members); return (i >= 0 && live.lockOf(String(board).split(NL)[i])) || 'its'; };
+// A held AI whose dep has a leftover parked line above the current plan never starts: say which line and what to do.
+function warnParked(board, held) {
+  for (const ai of held) for (const l of live.parkedBlockers(board, S.meta.members, ai))
+    status.log(`  ${rgb([230, 170, 80], '!')} ${dim(`${ai} is blocked by an old parked line ("${l}"); go does not wake lines above the last done one: mark it "| done" or delete it`)}`);
+}
 function resumeWaiting() {
   if (!goRound || work?.stopped) return;
   const board = readBoard();
   const ready = live.readyToResume(live.waits(board, S.meta.members), { ...goRound, boardDone: live.doneOnBoard(board, S.meta.members), board, members: S.meta.members },
     a => lane(a).busy || lane(a).pending.length > 0);
   for (const { ai, deps } of ready) {
+    // Re-read per AI: one started above may just have taken the lock this one needs (its line is "| doing" now).
+    if (live.lockedBy(readBoard(), S.meta.members, ai)) { goRound.held.add(ai); continue; }
     // A dep released by its "| done" board line counts as finished now; its turn ending later is not a second
     // finish (2026-12-01: codex was released twice, once by claude's board line and again by claude's turn end).
     const now = Date.now();
@@ -838,7 +853,7 @@ function resumeWaiting() {
     goRound.held.delete(ai); goRound.starts[ai] = now;              // one start per finish, even if this turn fails
     const ev = S.add({ kind: 'resume', ai, deps });
     try { const b0 = readBoard(), b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}   // jam writes doing
-    status.log(jl(`    ${deps.join(' and ')} finished; ${ai} picks up its task now`));
+    status.log(jl(deps.length ? `    ${deps.join(' and ')} finished; ${ai} picks up its task now` : `    the lock is free; ${ai} picks up its task now`));
     lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
     runLane(ai);
   }

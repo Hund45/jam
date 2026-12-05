@@ -133,3 +133,47 @@ test('resolveMention: punctuation, model names, two seats on one model, unknown 
   assert.match(L.resolveMention('@luna', [...m, 'copilot'], { ...models, copilot: 'gpt-6-luna' }).error, /matches @codex and @copilot/);
   assert.match(L.resolveMention('@bob', m, models).error, /nobody here is called @bob/);
 });
+
+// Locks (2026-12-05): "| lock: editor" lets independent tasks run in parallel while one shared resource stays serial.
+test('a lock holds a second task with the same lock; another lock or none runs in parallel', () => {
+  const M = ['claude', 'codex', 'opencode', 'haiku'];
+  const b = [
+    '- claude: seam | files: a | done',
+    '- codex: AFTER claude, pickup assets | files: P/* | lock: editor | doing',
+    '- opencode: AFTER claude, FX assets | files: F/* | lock: editor | todo',
+    '- haiku: AFTER claude, docs | files: d.md | todo',
+  ].join('\n');
+  assert.strictEqual(L.lockedBy(b, M, 'opencode'), 'codex');
+  assert.strictEqual(L.lockedBy(b, M, 'haiku'), null);                       // no lock: free to run
+  assert.strictEqual(L.lockedBy(b.replace('lock: editor | doing', 'lock: pie | doing'), M, 'opencode'), null);
+  assert.strictEqual(L.lockedBy(b.replace('lock: editor | doing', 'lock: editor | done'), M, 'opencode'), null);
+  assert.strictEqual(L.lockOf('- x: y | lock: Level-Save | todo'), 'level-save');
+  // held only for the lock (no AFTER deps left): readyToResume offers it again, the caller re-checks the lock
+  const r = L.readyToResume(new Map(), { held: new Set(['haiku']), starts: {}, ends: {}, finished: {}, boardDone: new Set() });
+  assert.deepStrictEqual(r, [{ ai: 'haiku', deps: [] }]);
+});
+
+test('a dep parked above the last done line is named as the blocker', () => {
+  const M = ['claude', 'codex', 'opencode', 'haiku'];
+  const b = [
+    '- opencode: AFTER claude, old scratch test | files: none | hold',
+    '- opencode: UI | files: U/* | done',
+    '- haiku: AFTER opencode, PIE test | files: none | todo',
+  ].join('\n');
+  assert.deepStrictEqual(L.heldAtLaunch(L.waits(b, M), ['haiku'], L.doneOnBoard(b, M), b, M), ['haiku']);
+  assert.deepStrictEqual(L.parkedBlockers(b, M, 'haiku'), ['opencode: AFTER claude, old scratch test | files: none | hold']);
+  // a hold of the current plan (below the last done line) is not a leftover: go arms it
+  const cur = b.split('\n').slice(1).concat('- opencode: new step | hold').join('\n');
+  assert.deepStrictEqual(L.parkedBlockers(cur, M, 'haiku'), []);
+});
+
+test('out-of-order board: a dep written below its dependent still holds it until done (opencode review e4d19a6)', () => {
+  const M = ['claude', 'codex', 'opencode', 'haiku'];
+  const b = [
+    '- codex: AFTER claude, pickup | files: P/* | todo',
+    '- claude: seam | files: S | doing',
+  ].join('\n');
+  assert.deepStrictEqual(L.heldAtLaunch(L.waits(b, M), ['codex'], L.doneOnBoard(b, M), b, M), ['codex']);
+  const d = b.replace('| doing', '| done');
+  assert.deepStrictEqual(L.heldAtLaunch(L.waits(d, M), ['codex'], L.doneOnBoard(d, M), d, M), []);
+});
