@@ -670,6 +670,7 @@ function workStart() {
     Promise.resolve(handle(line)).catch(e => status.log(dim(`  command failed: ${e.message}`)));
   } });
 }
+let lastStatus = '';
 function workEnd() {
   if (!work || lanesBusy()) return;
   const w = work; work = null;
@@ -678,8 +679,11 @@ function workEnd() {
   // What the board holds now, from the board file (2026-12-05, the user: "its hard to see if theres an active task on
   // the board"): running, waiting, ready, parked; "nothing starts until you approve" when no chain is left.
   try {
-    const s = live.boardStatus(readBoard(), S.meta.members);
-    if (s) console.log(dim(`  ${s}${pendingReview ? ' · a review waits for the pool' : ''}`));
+    const s = live.boardStatus(readBoard(), S.meta.members), full = s && `${s}${pendingReview ? ' · a review waits for the pool' : ''}`;
+    if (full) console.log(dim(`  ${full}`));
+    // also in the live notes, when it changed: the other seats cannot see the terminal (opencode)
+    if (full && full !== lastStatus) live.append(S.dir, { ai: 'jam', state: 'status', summary: full.replace(/^board: /, '') });
+    lastStatus = full || lastStatus;
   } catch {}
 }
 
@@ -818,7 +822,10 @@ function watchRelease(lead, ev, enqueue) {
         const pool = fresh.some(l => /^\s*-\s*any\b/i.test(l));
         const r = newRound('go', ev.seq);
         r.releasedBy = lead; r.multi = true;
-        status.log(jl(`    ${lead} released work: starting ${[...rest, ...(pool ? ['the pool'] : [])].join(', ') || 'the board tasks'}`));
+        const who = [...rest, ...(pool ? ['the pool'] : [])].join(', ') || 'the board tasks';
+        status.log(jl(`    ${lead} released work: starting ${who}`));
+        // in the live notes too, so any seat (or a review) can measure the start delay from the files (opencode)
+        live.append(S.dir, { ai: 'jam', state: 'released', summary: `${lead} released ${fresh.length} line${fresh.length > 1 ? 's' : ''}, starting ${who}` });
         launchRest(rest, enqueue);
         return;
       }
