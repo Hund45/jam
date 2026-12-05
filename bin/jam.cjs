@@ -360,6 +360,7 @@ function fmt(e) {
   if (e.kind === 'debate') return `[jam] debate ${e.action === 'start' ? (e.speakers ? `started between ${e.speakers.join(' and ')}: "${e.topic}"` : `started: "${e.topic}" - ${e.for} argues FOR, ${e.against} argues AGAINST`) : e.action === 'moderator' ? `- the user stepped in: ${e.text}` : 'paused'}`;
   if (e.kind === 'member') return `[jam] ${e.ai} ${e.action === 'in' ? 'joined' : 'left'} the jam`;
   if (e.kind === 'decision') return `[jam] decision accepted by the user: ${e.text}`;
+  if (e.kind === 'resume' && !(e.deps || []).length) return `[jam] ${e.ai}: you took a pool task; it is your board line marked "(from any …)" and "| doing". Do it now.`;   // pool start: no deps to name
   if (e.kind === 'resume') return `[jam] ${e.deps.join(' and ')} finished (see the live notes and the board). ${e.ai}: your task waited on that; do it now.`;
   if (e.kind === 'review') return e.text;
   if (e.kind === 'check') return `[jam] every task on the board is done. ${e.ai}: final check, once. Did everyone do their part, and does the whole thing work together? Check it for real (run it, preview it, test it), not only by reading. Name anything missing or broken as an issue line in the live notes for the AI it belongs to; then tell the user in a few lines what was built and whether it works.`;
@@ -794,7 +795,7 @@ function launchRest(rest, enqueue) {
   warnParked(board, held);
   for (const ai of rest) if (!held.includes(ai)) {
     const b0 = readBoard(), owner = live.lockedBy(b0, S.meta.members, ai, seatBusy);
-    if (!live.hasTodo(b0, ai) && live.claimPool(b0, S.meta.members, ai, seatLevel())) { status.log(jl(`    ${ai} has no task of its own: it takes one from the pool`)); continue; }   // fillPool below
+    if (live.nextTask(b0, ai, S.meta.members) < 0 && live.claimPool(b0, S.meta.members, ai, seatLevel())) { status.log(jl(`    ${ai} has no task of its own: it takes one from the pool`)); continue; }   // fillPool below
     if (live.nextTask(b0, ai, S.meta.members) < 0 && live.hasTodo(b0, ai)) { goRound.held.add(ai); status.log(jl(`    ${ai} waits: its task's AFTER #id is not done yet`)); continue; }   // one task per lock at a time
     if (owner) { goRound.held.add(ai); status.log(jl(`    ${ai} waits for the ${lockName(b0, ai)} lock (${owner} has it)`)); continue; }
     try { const b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}
@@ -932,7 +933,7 @@ async function fillPool() {
     // only seats that can work count: one last seen out of usage cannot take the line (claude2 review of 42cc6c4)
     const others = Math.max(0, ...S.meta.members.filter(a => a !== S.meta.lead && usageSeen[a]?.go !== false).map(level));
     const leadNeeded = [...board.matchAll(/^\s*-\s*any\s*(?:\(\s*(\w+)\s*\))?\s*:.*\|\s*todo\s*$/gim)].some(m => (need[(m[1] || '').toLowerCase()] || 0) > others);
-    const free = S.meta.members.filter(a => (a !== S.meta.lead || leadNeeded) && !seatBusy(a) && !goRound.held.has(a) && !live.hasTodo(board, a) && !live.hasDoing(board, a));
+    const free = S.meta.members.filter(a => (a !== S.meta.lead || leadNeeded) && !seatBusy(a) && !goRound.held.has(a) && live.nextTask(board, a, S.meta.members) < 0 && !live.hasDoing(board, a));
     if (!free.length) return;
     for (const ai of await usable(free)) {
       if (seatBusy(ai) || work?.stopped) continue;

@@ -69,3 +69,13 @@ test('a released line without deps starts its seat even if an older line of that
   assert.deepStrictEqual(L.heldAtLaunch(W, ['haiku'], L.doneOnBoard(b, M), b, M), []);
   assert.match(L.boardStatus(b, M), /waiting: haiku \(PIE check v2\) · ready: haiku \(release check: one line\)/);
 });
+
+test('a seat whose only open line still waits has no ready task, so the pool may use it (throughput run)', () => {
+  const b = [
+    '- claude: throughput test: measure | files: none | doing',
+    '- claude2: AFTER claude, live check | files: none | todo',
+    '- any(medium): task B | files: scratch/tp-b/* | todo',
+  ].join('\n');
+  assert.strictEqual(L.hasTodo(b, 'claude2'), true);                 // the old check: not free
+  assert.strictEqual(L.nextTask(b, 'claude2', M), -1);               // the new check: nothing ready, free for the pool
+});
