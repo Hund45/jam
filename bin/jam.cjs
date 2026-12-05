@@ -862,7 +862,7 @@ async function fillPool() {
   filling = true;
   try {
     const board = readBoard();
-    const free = S.meta.members.filter(a => !seatBusy(a) && !goRound.held.has(a) && !live.hasTodo(board, a) && !new RegExp(`^\s*-\s*${a}\b[^\n]*\|\s*doing\s*$`, 'im').test(board));
+    const free = S.meta.members.filter(a => !seatBusy(a) && !goRound.held.has(a) && !live.hasTodo(board, a) && !live.hasDoing(board, a));
     if (!free.length) return;
     const level = seatLevel();
     for (const ai of await usable(free)) {

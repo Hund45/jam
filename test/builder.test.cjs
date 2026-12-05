@@ -245,3 +245,10 @@ test('a light seat is not promised strong pool work (opencode issue on 38af462)'
   assert.strictEqual(L.claimPool(b, M, 'haiku', level), null);                 // the go pre-check uses the real level now
   assert.strictEqual(L.claimPool(b, M, 'claude', level).line, 0);
 });
+
+test('hasDoing reads only the seat\'s own lines (live pool test: claude2 looked busy while opencode worked)', () => {
+  const b = '- opencode: review | doing\n- any: b | todo\n- claude2 (from any): a | doing';
+  assert.strictEqual(L.hasDoing(b, 'claude'), false);
+  assert.strictEqual(L.hasDoing(b, 'claude2'), true);
+  assert.strictEqual(L.hasDoing('- opencode: review | doing', 'claude2'), false);
+});
