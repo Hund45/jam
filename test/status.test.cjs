@@ -57,3 +57,15 @@ test('review text says a red tree was red before', () => {
   const t = review.reviewText({ author: 'a', reviewer: 'b', root: 'r', from: '1', to: '2', list: [{ sha: '2', subject: 's' }], tests: { cmd: 'npm test', ok: false, preexisting: true, tail: 't' } });
   assert.match(t, /already failed before this batch/);
 });
+
+test('a released line without deps starts its seat even if an older line of that seat waits (live release check)', () => {
+  const b = [
+    '- opencode: scratch turn check | files: none | hold',
+    '- haiku (light model): AFTER opencode, PIE check v2 | files: none | todo',
+    '- claude: live check | files: none | doing',
+    '- haiku (light model): release check: one line | files: none | todo',
+  ].join('\n');
+  const W = L.waits(b, M);
+  assert.deepStrictEqual(L.heldAtLaunch(W, ['haiku'], L.doneOnBoard(b, M), b, M), []);
+  assert.match(L.boardStatus(b, M), /waiting: haiku \(PIE check v2\) · ready: haiku \(release check: one line\)/);
+});
