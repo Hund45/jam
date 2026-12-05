@@ -286,3 +286,11 @@ test('taskGoal ignores the repo name at the start of files: (claude2 review of a
   assert.strictEqual(L.taskGoal(b, 'claude', ['bin/jam.cjs'], 'jam'), null);                 // "jam" is the repo, not bin/jam.cjs
   assert.strictEqual(L.taskGoal(b, 'claude', ['lib/review.cjs'], 'jam').doneWhen, 'old goal');
 });
+
+test('a [jam #id] commit tag picks that task\'s goal, whoever owns it (opencode idea)', () => {
+  const b = '- claude: old | files: jam lib/x.cjs | done when: old goal | done\n- claude2 (from any): b2 | id: pb2 | done when: b.txt has it | done';
+  assert.strictEqual(L.commitTag('fix the pool [jam #pb2]'), 'pb2');
+  assert.strictEqual(L.commitTag('no tag here'), null);
+  assert.deepStrictEqual(L.goalById(b, 'PB2'), { task: 'b2', doneWhen: 'b.txt has it' });
+  assert.strictEqual(L.goalById(b, 'nope'), null);
+});
