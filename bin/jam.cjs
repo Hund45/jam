@@ -977,7 +977,9 @@ function resumeWaiting() {
     const b0 = readBoard();
     if (live.idReady(b0, S.meta.members, ai) < 0 || live.lockedBy(b0, S.meta.members, ai, seatBusy)) continue;
     goRound.held.delete(ai); goRound.starts[ai] = Date.now();
-    const ev = S.add({ kind: 'resume', ai, deps: [] });
+    // name the ids it waited on: empty deps mean a pool start (claude2 review of aebfa46)
+    const ids = live.idDeps(String(b0).split(NL)[live.idReady(b0, S.meta.members, ai)]).map(x => '#' + x);
+    const ev = S.add({ kind: 'resume', ai, deps: ids.length ? ids : ['the task it waited on'] });
     try { const b1 = live.markDoing(b0, ai, S.meta.members); if (b1 !== b0) fs.writeFileSync(boardFile(), b1 + '\n'); } catch {}
     status.log(jl(`    the task ${ai} waited for is done; ${ai} picks up its task now`));
     lane(ai).pending.push({ ev, text: 'go', think: false, images: [], mode: 'go-follow' });
